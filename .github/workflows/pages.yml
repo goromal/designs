@@ -1,0 +1,50 @@
+name: Pages
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Site
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-node@v5
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: site/package-lock.json
+    - name: Install
+      working-directory: site
+      run: npm ci
+    - name: Build
+      working-directory: site
+      run: npm run build
+    - uses: actions/upload-pages-artifact@v4
+      if: github.ref == 'refs/heads/master'
+      with:
+        path: site/dist
+
+  deploy:
+    name: Deploy Pages
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - id: deployment
+      uses: actions/deploy-pages@v4
