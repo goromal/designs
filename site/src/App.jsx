@@ -377,6 +377,12 @@ function ExcalidrawView({ file, theme }) {
   return (
     <div className="excalidraw-host">
       <Excalidraw
+        excalidrawAPI={(api) =>
+          // Fit the whole drawing to the viewport once the scene has loaded.
+          requestAnimationFrame(() =>
+            api.scrollToContent(api.getSceneElements(), { fitToViewport: true, viewportZoomFactor: 0.95 }),
+          )
+        }
         initialData={{
           elements: data.elements,
           appState: { ...data.appState, viewModeEnabled: true },
