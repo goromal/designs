@@ -1,0 +1,82 @@
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1720 1540" width="1720" height="1540">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker></defs>
+<rect x="0" y="0" width="1720" height="1540" fill="#ffffff"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="24px" fill="#0f172a" text-anchor="start" style="white-space: pre;"><tspan x="20.0" y="38.0">Autopilot gateway: a trajectory flight</tspan></text>
+<text font-family="Helvetica, Arial, sans-serif" font-size="14px" fill="#475569" text-anchor="start" style="white-space: pre;"><tspan x="20.0" y="64.0">Time runs downward. Solid: ROS 2 or MAVLink message; dashed: reply or acknowledgement. Bracketed IDs refer to SPEC.md.</tspan></text>
+<rect x="70" y="100" width="260" height="50" rx="10" fill="#dbeafe" stroke="#334155" stroke-width="1.5"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="15px" fill="#0f172a" text-anchor="start" style="white-space: pre;"><tspan x="82.0" y="125.0">Flight runner</tspan></text>
+<rect x="430" y="100" width="260" height="50" rx="10" fill="#dbeafe" stroke="#334155" stroke-width="1.5"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="15px" fill="#0f172a" text-anchor="start" style="white-space: pre;"><tspan x="442.0" y="125.0">Trajectory streamer</tspan></text>
+<rect x="850" y="100" width="260" height="50" rx="10" fill="#fef3c7" stroke="#334155" stroke-width="1.5"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="15px" fill="#0f172a" text-anchor="start" style="white-space: pre;"><tspan x="862.0" y="125.0">autopilot-gateway</tspan></text>
+<rect x="1310" y="100" width="260" height="50" rx="10" fill="#dcfce7" stroke="#334155" stroke-width="1.5"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="15px" fill="#0f172a" text-anchor="start" style="white-space: pre;"><tspan x="1322.0" y="125.0">Autopilot</tspan></text>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="start" style="white-space: pre;"><tspan x="994.0" y="534.0">runner waits on vehicle_state [I6] for</tspan><tspan x="994.0" y="549.0">altitude and a settled hover</tspan></text>
+<rect x="380" y="965" width="1240" height="150" rx="0" fill="none" stroke="#334155" stroke-width="1.5" stroke-dasharray="8 6"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="13px" fill="#0f172a" text-anchor="start" style="white-space: pre;"><tspan x="392.0" y="988.0">every 20 ms for the case</tspan></text>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="start" style="white-space: pre;"><tspan x="1454.0" y="1089.0">stamped on receipt; INDI outer</tspan><tspan x="1454.0" y="1104.0">loop flies it while &lt; 200 ms old</tspan></text>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="start" style="white-space: pre;"><tspan x="574.0" y="1189.0">case ends: the streamer releases (T5),</tspan><tspan x="574.0" y="1204.0">or goes silent and the lease expires at</tspan><tspan x="574.0" y="1219.0">500 ms (T6)</tspan></text>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="start" style="white-space: pre;"><tspan x="1454.0" y="1369.0">200 ms after the last FLAT_SETPOINT:</tspan><tspan x="1454.0" y="1384.0">stock GUIDED target, custom</tspan><tspan x="1454.0" y="1399.0">controller still engaged</tspan></text>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="start" style="white-space: pre;"><tspan x="994.0" y="1469.0">throughout: telemetry [I1] → vehicle_state [I6];</tspan><tspan x="994.0" y="1484.0">GCS relay [I12] and DataFlash [I13] run</tspan><tspan x="994.0" y="1499.0">independently of the lease</tspan></text>
+<polyline points="200.0,150.0 200.0,1500.0" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="6 6"/>
+<polyline points="560.0,150.0 560.0,1500.0" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="6 6"/>
+<polyline points="980.0,150.0 980.0,1500.0" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="6 6"/>
+<polyline points="1440.0,150.0 1440.0,1500.0" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="6 6"/>
+<polyline points="200.0,200.0 980.0,200.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="980.0,240.0 200.0,240.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<polyline points="200.0,300.0 980.0,300.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="980.0,340.0 1440.0,340.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="1440.0,380.0 980.0,380.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<polyline points="980.0,420.0 200.0,420.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<polyline points="200.0,480.0 980.0,480.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="200.0,600.0 980.0,600.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="980.0,640.0 1440.0,640.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="1440.0,680.0 980.0,680.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<polyline points="980.0,720.0 200.0,720.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<polyline points="200.0,780.0 980.0,780.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="980.0,820.0 200.0,820.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<polyline points="560.0,890.0 980.0,890.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="980.0,930.0 560.0,930.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<polyline points="560.0,1015.0 980.0,1015.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="980.0,1055.0 1440.0,1055.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="560.0,1275.0 980.0,1275.0" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#ah)"/>
+<polyline points="980.0,1315.0 560.0,1315.0" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<rect x="472.8" y="175.5" width="234.5" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="190.5">acquire_control{runner} [I3]</tspan></text>
+<rect x="476.8" y="215.5" width="226.3" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="230.5">granted, lease L1 [T3 → S3]</tspan></text>
+<rect x="505.4" y="275.5" width="169.2" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="290.5">command ARM, L1 [I5]</tspan></text>
+<rect x="1072.4" y="315.5" width="275.3" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="1210.0" y="330.5">COMMAND_LONG ARM_DISARM p1=1 [T7]</tspan></text>
+<rect x="1125.4" y="355.5" width="169.2" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="1210.0" y="370.5">COMMAND_ACK ACCEPTED</tspan></text>
+<rect x="534.0" y="395.5" width="112.1" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="410.5">accepted [T8]</tspan></text>
+<rect x="358.5" y="455.5" width="463.0" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="470.5">SET_MODE GUIDED, then TAKEOFF 10 m (each acked as above)</tspan></text>
+<rect x="485.0" y="575.5" width="210.0" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="590.5">command ENGAGE_CUSTOM, L1</tspan></text>
+<rect x="1052.0" y="615.5" width="316.1" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="1210.0" y="630.5">COMMAND_LONG DO_AUX_FUNCTION 109, high</tspan></text>
+<rect x="1125.4" y="655.5" width="169.2" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="1210.0" y="670.5">COMMAND_ACK ACCEPTED</tspan></text>
+<rect x="554.4" y="695.5" width="71.3" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="710.5">accepted</tspan></text>
+<rect x="493.2" y="755.5" width="193.7" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="770.5">release_control L1 [I4]</tspan></text>
+<rect x="509.5" y="795.5" width="161.0" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="590.0" y="810.5">released [T5 → S2a]</tspan></text>
+<rect x="665.0" y="865.5" width="210.0" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="770.0" y="880.5">acquire_control{streamer}</tspan></text>
+<rect x="656.8" y="905.5" width="226.3" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="770.0" y="920.5">granted, lease L2 [T3 → S3]</tspan></text>
+<rect x="599.7" y="990.5" width="340.6" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="770.0" y="1005.5">flat_setpoint{L2, p v a j s ψ ψ̇ ψ̈} [I7]</tspan></text>
+<rect x="1056.0" y="1030.5" width="307.9" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="1210.0" y="1045.5">FLAT_SETPOINT [I8, T10] ≤ 10 ms later</tspan></text>
+<rect x="693.6" y="1250.5" width="152.9" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="770.0" y="1265.5">release_control L2</tspan></text>
+<rect x="709.9" y="1290.5" width="120.2" height="21.0" fill="#ffffff" fill-opacity="0.92"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="12px" fill="#475569" text-anchor="middle" style="white-space: pre;"><tspan x="770.0" y="1305.5">released [S2a]</tspan></text>
+</svg>
