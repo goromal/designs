@@ -2,7 +2,7 @@
 
 Status: draft for review
 Owner: Andrew Torgesen
-Spec revision: 2; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
+Spec revision: 3; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
 
 ## Purpose and boundary
 
@@ -27,6 +27,13 @@ The gateway is thin. It owns:
 - **Telemetry:** vehicle state and status text are published on ROS 2.
 - **Ground station:** raw, bidirectional MAVLink relay to one GCS endpoint.
 - **DataFlash:** streaming the autopilot's log over MAVLink to files.
+- **Contingency route:** it converts the latest contingency route from the
+  mission computer into a waypoint mission and keeps it on the autopilot,
+  using two upload slots so a failed upload never damages the route in use.
+- **Mission-computer heartbeat:** it is the only sender of the heartbeat the
+  autopilot's GCS failsafe watches. It stops heartbeating when the mission
+  computer can no longer be trusted, so the autopilot flies the contingency
+  route on its own.
 
 Out of scope:
 
@@ -54,14 +61,27 @@ Authority, highest first:
 1. The pilot's RC transmitter and the autopilot's own failsafes.
 2. The GCS operator. GCS traffic is relayed unmodified and never blocked, even
    while a client holds the lease.
-3. The ROS 2 client holding the command lease.
+3. The ROS 2 client holding the command lease. Leases have priority classes
+   (L5): a higher class preempts a lower one, and the reserved
+   `contingency_manager` class is never preempted.
 
 The autopilot's telemetry is authoritative for armed state, mode, position,
 attitude and whether the custom controller is active. The gateway reports
 observed state; it does not mirror commanded state.
 
-A lease (rules `L1`–`L4`) is identified by a `lease_id` that the gateway
-assigns, and a `client_id` that the client supplies for diagnostics.
+A lease is identified by a `lease_id` that the gateway assigns, and a
+`client_id` that the client supplies. The `client_id` also selects the
+lease's priority class:
+
+| Class | Priority | `client_id` | Rules |
+|-------|----------|-------------|-------|
+| L-contingency | 0 (highest) | `contingency_manager` (reserved) | Preempts any holder; never preempted |
+| L-executive | 1 | `mission_executive` (reserved, future) | Preempts class 2 |
+| L-client | 2 | any other id | Preempts nothing |
+
+Reserved ids are configured, not hard-coded (`lease_classes`). Every class
+still expires after `lease_timeout` without traffic, so a crashed contingency
+manager cannot hold the vehicle forever.
 
 | ID | Invariant or required outcome | Applies when | Evidence |
 |----|-------------------------------|--------------|----------|
@@ -77,7 +97,23 @@ assigns, and a `client_id` that the client supplies for diagnostics.
 | R10 | After a restart the gateway grants no lease and sends no command until a client acquires a new lease. It adopts whatever the autopilot reports | startup | A13 |
 | R11 | A command is sent only if its state guard (table G) holds against fresh observed state. The gateway never sends ArduPilot's force values (`param2` 21196 or 2989) | always | A17, A18 |
 | R12 | A setpoint is forwarded only while the vehicle is armed, airborne, in GUIDED, and the autopilot reports the custom controller engaged (I14) | S3 | A19 |
+| R14 | The gateway is the only sender of heartbeats with the autopilot's GCS system id (`MAV_GCS_SYSID` = `gateway_sysid`). It sends one per `heartbeat_period` exactly when rule HB holds. The GCS relay drops any GCS frame that claims `gateway_sysid` | always | A21, A22 |
+| R15 | Once the first route is verified, the slot the jump pointer selects always holds a complete, read-back-verified route. Any failure during an upload leaves the previous slot and the pointer unchanged | after the first verified route | A23, A24 |
+| R16 | The gateway never writes the mission while the autopilot is in AUTO (a contingency route may be executing) | always | A25 |
+| R17 | A lease is preempted only by a strictly higher priority class. The `contingency_manager` lease is never preempted; it ends only by release or expiry | always | A26 |
 | R13 | Bulk traffic (DataFlash blocks, GCS relay, messages no rule uses) never enters the decision cycle. Disk or GCS stalls never delay reading the autopilot link or forwarding setpoints | always | A12, A20 |
+
+Physical outcomes when the mission computer fails, by design:
+
+- **Gateway stops heartbeating (HB):** after `FS_GCS_TIMEOUT` (5 s) the
+  autopilot's GCS failsafe switches to AUTO and flies the landing sequence:
+  the active contingency route, ending in a landing. With no route on board
+  it falls back to RTL. Heartbeating stops when the gateway dies, or when the
+  vehicle is airborne and the active route is older than `route_stale`
+  (10 s). Worst case, the vehicle starts the route about 15 s after the last
+  good route arrived.
+- **Contingency manager decides:** it takes the top-priority lease and
+  commands `EXECUTE_CONTINGENCY`, which flies the same route immediately.
 
 Physical outcomes when commanding stops:
 
@@ -101,14 +137,24 @@ Physical outcomes when commanding stops:
 | `setpoint_rate_max` | 100 | Hz; minimum spacing 10 ms between forwarded setpoints | startup config |
 | `state_stale` | 1500 | ms; `HEARTBEAT` and `EXTENDED_SYS_STATE` older than this make the state unknown for the guards | startup config |
 | `log_queue` | 4096 | DataFlash blocks (≈ 800 kB) between the link reader and the file writer | compiled in |
-| `heartbeat_period` | 1000 | ms between gateway `HEARTBEAT`s to the autopilot | compiled in |
+| `heartbeat_period` | 1000 | ms between gateway `HEARTBEAT`s to the autopilot, while HB holds | compiled in |
+| `route_stale` | 10000 | ms; an airborne vehicle whose active route was received longer ago than this loses the heartbeat | startup config |
+| `slot_items` | 32 | mission items per slot (route points + speed item + landing) | startup config; changing it re-lays the mission |
+| `route_points_max` | 30 | points per route | follows `slot_items` − 2 |
+| `route_radius_max` | 2000 | m from the EKF origin, horizontal, for every route point | startup config |
+| `route_alt_min` | 5 | m above the EKF origin for every point but the last | startup config |
+| `contingency_speed` | 5 | m/s, written as `DO_CHANGE_SPEED` at the start of each slot | startup config |
+| `mission_step_timeout` | 500 | ms for each mission-protocol exchange | startup config |
+| `upload_deadline` | 3000 | ms for one whole upload (write, verify, point, verify) | startup config |
+| `lease_classes` | `contingency_manager` → 0, `mission_executive` → 1, default → 2 | client id → priority | startup config |
 | `stream_rates` | `LOCAL_POSITION_NED` 50, `ATTITUDE_QUATERNION` 50, `HEARTBEAT` 1, `SYS_STATUS` 2, `GPS_RAW_INT` 5, `EXTENDED_SYS_STATE` 2, `INDI_CONTROLLER_STATUS` 5 | Hz, requested on each connect | startup config |
 | `engage_aux_function` | 109 | ArduPilot aux function number for the custom controller | startup config |
 | `log_mode` | `while_armed` | `while_armed`, `always`, `off` | startup config |
 | `log_dir` | `/var/lib/autopilot-gateway/dataflash` | path | startup config |
 | `autopilot_endpoint` | `tcp:127.0.0.1:5760` (SITL), serial device and baud on hardware | — | startup config |
 | `gcs_endpoint` | `udp:0.0.0.0:14550` | listen address; the first sender becomes the peer | startup config |
-| `gateway_ids` | system 1, component 191 (`MAV_COMP_ID_ONBOARD_COMPUTER`) | MAVLink IDs | compiled in |
+| `gateway_sysid` / component | 245 / 191 (`MAV_COMP_ID_ONBOARD_COMPUTER`) | MAVLink ids; must equal the autopilot's `MAV_GCS_SYSID` | startup config |
+| Autopilot parameters the design relies on | `FS_GCS_ENABLE 6` (AUTO landing sequence, else RTL), `FS_GCS_TIMEOUT 5`, `MAV_GCS_SYSID 245`, `MAV_GCS_SYSID_HI 0`, `FS_OPTIONS` bit 1 clear (GUIDED is not exempt) | — | checked by the gateway on connect; a mismatch is published as `params_mismatch` and blocks TAKEOFF |
 
 ## Interfaces and data semantics
 
@@ -119,9 +165,9 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 |----|------------------|--------------------|-------------------|
 | I1 | in / autopilot (MAVLink) | Decision inputs: `HEARTBEAT` (mode, armed), `EXTENDED_SYS_STATE` (landed), `COMMAND_ACK`, `INDI_CONTROLLER_STATUS` (I14), and the state for I6: `LOCAL_POSITION_NED`, `ATTITUDE_QUATERNION`, `GPS_RAW_INT`, `SYS_STATUS`, `STATUSTEXT`. `REMOTE_LOG_DATA_BLOCK` goes to the DataFlash writer, and every message goes to the GCS relay; neither enters the decision cycle (R13) | Ordered per link. Only messages from system 1, component 1 update vehicle state |
 | I2 | out / autopilot (MAVLink) | `COMMAND_LONG`: `COMPONENT_ARM_DISARM`, `DO_SET_MODE`, `NAV_TAKEOFF`, `DO_AUX_FUNCTION` (engage), `SET_MESSAGE_INTERVAL`; `FLAT_SETPOINT` (dialect, I8); `REMOTE_LOG_BLOCK_STATUS`; gateway `HEARTBEAT` | Best effort. Commands are confirmed only by `COMMAND_ACK` (R3) and never retried automatically |
-| I3 | in / ROS 2 service `~/acquire_control` | request `{client_id}`; reply `{granted, lease_id, holder_client_id, reason}` | Reply in the cycle the request is drained. Granted when no valid lease exists and the link is up |
+| I3 | in / ROS 2 service `~/acquire_control` | request `{client_id}`; reply `{granted, lease_id, priority, holder_client_id, reason}` | Reply in the cycle the request is drained. Granted when the link is up and either no lease exists or the requester's class outranks the holder's (L5) |
 | I4 | in / ROS 2 service `~/release_control` | request `{lease_id}`; reply `{released, reason}` | Reply in the cycle drained |
-| I5 | in / ROS 2 service `~/command` | request `{lease_id, kind: ARM \| DISARM \| SET_MODE \| TAKEOFF \| ENGAGE_CUSTOM \| DISENGAGE_CUSTOM, mode, altitude_m}`; reply `{result: accepted \| rejected \| denied \| busy \| timeout \| link_lost \| invalid, mav_result, reason}` | Reply when the result is known (R3). `accepted` means the autopilot accepted the command, not that it completed physically; clients confirm completion from I6 |
+| I5 | in / ROS 2 service `~/command` | request `{lease_id, kind: ARM \| DISARM \| SET_MODE \| TAKEOFF \| ENGAGE_CUSTOM \| DISENGAGE_CUSTOM \| EXECUTE_CONTINGENCY, mode, altitude_m}`; reply `{result: accepted \| rejected \| denied \| busy \| timeout \| link_lost \| invalid, mav_result, reason}` | Reply when the result is known (R3). `accepted` means the autopilot accepted the command, not that it completed physically; clients confirm completion from I6 |
 | I6 | out / ROS 2 topic `~/vehicle_state` | `{link_up, armed, mode, landed, custom_controller_active, position_ned_m, velocity_ned_mps, attitude_quat, gps_fix, battery_v, battery_pct, autopilot_time_boot_ms, received_stamp}` | Reliable, depth 1. Published in each cycle in which new state arrived |
 | I7 | in / ROS 2 topic `~/flat_setpoint` | `{lease_id, p, v, a, j, s (NED, m and derivatives), yaw, yaw_rate, yaw_accel (rad and derivatives)}` | Best effort, depth 1. Forwarded per R2, R5, R6; otherwise dropped and counted by reason |
 | I8 | out / autopilot `FLAT_SETPOINT` (custom dialect) | `target_system, target_component`, float `p[3] v[3] a[3] j[3] s[3]`, `yaw, yaw_rate, yaw_accel`; 72 float payload bytes + 2 target bytes | The autopilot stamps it on receipt and uses it while it is under 200 ms old |
@@ -130,6 +176,9 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 | I11 | out / ROS 2 topic `~/gateway_status` | `{state, lease_holder, pending_command, drop counts by reason, gcs_peer, gcs_tx/rx counts, log_state, log_file, log_blocks_written, log_gaps}` | Reliable, depth 1; 2 Hz and on change |
 | I12 | both / GCS (UDP) | raw MAVLink frames | Relayed byte for byte in both directions, outside the decision logic (see the implementation mapping). GCS frames that command the vehicle (`COMMAND_LONG`, `SET_MODE`, `RC_CHANNELS_OVERRIDE`) are also reported to the decision logic as observations, for status only |
 | I14 | in / autopilot `INDI_CONTROLLER_STATUS` (custom dialect, new) | `{engaged, outer_loop_active, setpoint_age_ms, rotor_mode, rpm_fallback}` at 5 Hz | Observed, not commanded, controller state. It gates setpoints (R12) and is published in I6 (`custom_controller_active`) |
+| I15 | in / ROS 2 topic `~/contingency_route` | `nav_msgs/Path`, `header.frame_id` = `local_ned` (EKF origin, NED, m). Points in flight order; the last point is the landing spot (its altitude is ignored) | Reliable, depth 1, any publisher (see open decisions). Validated (rule RV), then uploaded. A newer route replaces a queued one; the one being uploaded finishes first |
+| I16 | out / ROS 2 topic `~/contingency_status` | `{active_slot, active_route_age_ms, active_points, upload_state, last_error, heartbeat: sending \| withheld(reason), autopilot_in_contingency}` | Reliable, depth 1; on change and at 2 Hz |
+| I17 | both / autopilot mission protocol (waypoint type only) | out: `MISSION_COUNT`, `MISSION_WRITE_PARTIAL_LIST`, `MISSION_ITEM_INT`, `MISSION_REQUEST_INT` (read-back); in: `MISSION_REQUEST_INT`, `MISSION_ITEM_INT`, `MISSION_ACK`, `GPS_GLOBAL_ORIGIN`, `MISSION_CURRENT` | Decision inputs (they enter the cycle). Every exchange has `mission_step_timeout` |
 | I13 | out / filesystem | DataFlash `.bin` files, one per streaming session, named `<UTC start>_<session>.bin` | Blocks written in sequence order (R9). A session ends on `STOP`, link loss or the autopilot's 10 s timeout |
 
 Clock domains: decision time is the gateway's monotonic cycle time (`now_ns`
@@ -161,7 +210,8 @@ containment.
 | T1 | S1 | autopilot `HEARTBEAT` | from 1/1 | S2a | update vehicle state; entry effects of S2 |
 | T2 | S2a, S3 | cycle end | `now − last_heartbeat ≥ link_timeout` | S1 | in S3, the exit effects run first (R7); stop logging session; publish status |
 | T3 | S2a | `acquire_control` | — | S3 | assign new `lease_id`; reply `granted` |
-| T4 | S3 | `acquire_control` | — | S3 (internal) | reply `granted = false, holder_client_id`, reason `held` (also when the holder asks again: a client re-acquires only after release or expiry) |
+| T4 | S3 | `acquire_control` | requester's class does not outrank the holder's | S3 (internal) | reply `granted = false, holder_client_id`, reason `held` (also when the holder asks again: a client re-acquires only after release or expiry) |
+| T4p | S3 | `acquire_control` | requester's class outranks the holder's (L5) | S3 (external self-transition) | exit effects for the old lease: its pending command is answered `preempted`, and a late `COMMAND_ACK` for it is discarded. The old `lease_id` is remembered, so its later requests get `preempted` rather than `denied`. Then the entry effects for the new lease; reply `granted` |
 | T5 | S3 | `release_control` | `lease_id` matches | S2a | reply `released`; exit effects (pending command → `lease_lost`) |
 | T6 | S3 | cycle end | `now − lease_last_ns ≥ lease_timeout` | S2a | exit effects; status reason `lease_expired` |
 | T7 | S3 | `command` | `lease_id` matches, no pending command, request valid, state guard (table G) holds | S3 (internal) | send `COMMAND_LONG`; record pending `{kind, sent_ns}`; renew lease |
@@ -197,6 +247,7 @@ Command translation (T7):
 | SET_MODE | `MAV_CMD_DO_SET_MODE` | p1 = `MAV_MODE_FLAG_CUSTOM_MODE_ENABLED`, p2 = Copter custom mode (`GUIDED` 4, `LAND` 9, `LOITER` 5, `STABILIZE` 0, `ALT_HOLD` 2, `RTL` 6) |
 | TAKEOFF | `MAV_CMD_NAV_TAKEOFF` | p7 = `altitude_m` above home |
 | ENGAGE_CUSTOM / DISENGAGE_CUSTOM | `MAV_CMD_DO_AUX_FUNCTION` | p1 = `engage_aux_function`, p2 = 2 (high) / 0 (low) |
+| EXECUTE_CONTINGENCY | `MAV_CMD_DO_LAND_START` | none: the autopilot switches to AUTO and jumps to the landing sequence |
 
 State guards (table G), checked after the lease, busy and field checks.
 They are checked against the vehicle state as observed before this event in
@@ -209,10 +260,11 @@ autopilot applies its own checks after these, and its rejection comes back as
 |----|---------|-------------------------|------------------|
 | G1 | ARM | disarmed ∧ landed | `already_armed`, `not_landed` |
 | G2 | DISARM | armed ∧ landed. Never forced. ArduPilot also refuses a MAVLink disarm in flight | `not_armed`, `in_flight` |
-| G3 | TAKEOFF | armed ∧ landed ∧ mode GUIDED | `not_armed`, `not_landed`, `not_guided` |
-| G4 | SET_MODE | Target in {GUIDED, LOITER, LAND, RTL} at any time; also {ALT_HOLD, STABILIZE} only while landed, because manual-throttle modes airborne need a pilot | `mode_not_allowed`, `manual_mode_in_flight` |
+| G3 | TAKEOFF | armed ∧ landed ∧ mode GUIDED ∧ autopilot parameters match ∧ a verified route no older than `route_stale` | `not_armed`, `not_landed`, `not_guided`, `params_mismatch`, `no_contingency_route` |
+| G4 | SET_MODE | AUTO is never accepted (use EXECUTE_CONTINGENCY). Target in {GUIDED, LOITER, LAND, RTL} at any time; also {ALT_HOLD, STABILIZE} only while landed, because manual-throttle modes airborne need a pilot | `mode_not_allowed`, `manual_mode_in_flight` |
 | G5 | ENGAGE_CUSTOM | armed ∧ airborne ∧ mode GUIDED | `not_armed`, `not_airborne`, `not_guided` |
 | G6 | DISENGAGE_CUSTOM | always (the safe direction: back to the stock controller) | — |
+| G8 | EXECUTE_CONTINGENCY | armed ∧ airborne ∧ a verified active route. Any lease holder may send it | `not_armed`, `not_airborne`, `no_contingency_route` |
 | G7 | setpoint (I7) | armed ∧ airborne ∧ GUIDED ∧ `engaged` from I14 within `state_stale` | dropped `not_flying` or `not_engaged` |
 
 When several guard conditions fail, the first one in the listed order is
@@ -248,6 +300,74 @@ Logging rules (orthogonal to the lease; rule LG is evaluated at each cycle end):
   Duplicates are acknowledged and discarded. Gaps still open when the session
   closes are recorded in `log_gaps`.
 
+### Contingency route, mission slots and heartbeat
+
+Editable source: [contingency.excalidraw](contingency.excalidraw); preview:
+
+![Contingency route and heartbeat](contingency.svg)
+
+**Mission layout.** The gateway owns the autopilot's waypoint mission. The
+item numbers are fixed, with N = `slot_items`:
+
+| Seq | Item | Purpose |
+|-----|------|---------|
+| 0 | home | maintained by ArduPilot |
+| 1 | `DO_LAND_START` | the landing sequence the failsafe (`FS_GCS_ENABLE 6`) and `EXECUTE_CONTINGENCY` jump to |
+| 2 | `DO_JUMP`, target = first item of the active slot, repeat −1 (always) | the **pointer** |
+| 3 … 3+N−1 | slot A: `DO_CHANGE_SPEED`, `NAV_WAYPOINT`s, `NAV_LAND`, padded with copies of the `NAV_LAND` | route |
+| 3+N … 3+2N−1 | slot B: same shape | route |
+
+**Route validation (RV)** checks, first failure reported:
+
+- frame `local_ned`;
+- 2 ≤ points ≤ `route_points_max`;
+- every coordinate finite;
+- every point within `route_radius_max` of the origin;
+- every point except the last at least `route_alt_min` above the origin;
+- the EKF origin (`GPS_GLOBAL_ORIGIN`) is known.
+
+A rejected route is reported in I16 and changes nothing.
+
+**Conversion.** Each point is converted from local NED to WGS-84 latitude and
+longitude at the EKF origin (local tangent plane, using the WGS-84
+ellipsoid's radii at the origin latitude). Altitude is AMSL:
+`alt = origin_alt − d`, in `MAV_FRAME_GLOBAL_INT`. Points 1…n−1 become
+`NAV_WAYPOINT` (no hold time, 1 m acceptance radius). Point n becomes
+`NAV_LAND` at that latitude and longitude.
+
+**Upload (orthogonal region U, one upload at a time):**
+
+| ID | State | Meaning / exit |
+|----|-------|----------------|
+| U0 | NoLayout | Layout unknown: never written, link lost, or a GCS mission upload was observed. The next route is written as a full mission (`MISSION_COUNT` 3+2N): pointer → A and both slots = the route. Then the whole mission is read back → U1, active slot A |
+| U1 | Ready(active A\|B) | Idle. A queued route starts an upload into the inactive slot → U2 |
+| U2 | WritingSlot(X) | `MISSION_WRITE_PARTIAL_LIST` for X's items. Answer the autopilot's `MISSION_REQUEST_INT`s with the items; `MISSION_ACK ACCEPTED` → U3 |
+| U3 | VerifyingSlot(X) | Read back X item by item with `MISSION_REQUEST_INT`. Every field must match the encoded item → U4 |
+| U4 | WritingPointer(X) | Partial write of item 2 only (`DO_JUMP` → X). `MISSION_ACK ACCEPTED` → U5 |
+| U5 | VerifyingPointer(X) | Read back item 2. A match makes X active, with its route's receipt time → U1 |
+
+Any error, mismatch, `MISSION_ACK` other than ACCEPTED,
+`mission_step_timeout`, or `upload_deadline` in U2–U3 → U1 with the previous
+active slot. Nothing was pointed at the half-written slot, so nothing in use
+changed (R15). The same failure in U4–U5 leaves the pointer state unknown,
+so the gateway goes to U0. If both slots were verified before, it first
+retries a single pointer write to its last verified target. Uploads pause
+while the autopilot is in AUTO (R16) and while the link is down, and a
+queued route waits. A route arriving during an upload replaces the queued
+one; it does not abort the upload.
+
+**Heartbeat rule (HB)**, evaluated at each cycle end. The gateway sends a
+`HEARTBEAT` (system `gateway_sysid`, type `MAV_TYPE_ONBOARD_CONTROLLER`) when
+`heartbeat_period` has elapsed and:
+
+`HB = link_up ∧ ¬(airborne_or_unknown ∧ (no verified active route ∨ now − active_route_received ≥ route_stale))`
+
+`airborne_or_unknown` is true when the observed landed state is not
+on-ground, or when it is stale while armed. HB resumes as soon as it holds
+again: an upload succeeds, or the vehicle lands. A failsafe the autopilot
+already started is not undone by a resumed heartbeat; a lease holder or the
+operator must command a new mode.
+
 ## Ordering and time
 
 **What is serial, and what is not.** Only decision inputs pass through the
@@ -256,7 +376,8 @@ deliberate: it is what makes decisions reproducible and replayable. The load
 is small:
 
 - about 110 telemetry messages/s at the configured `stream_rates`, plus 50
-  setpoints/s and occasional requests;
+  setpoints/s, occasional requests, and about 70 mission-protocol messages
+  per route upload (every 5 s);
 - under one event per 5 ms cycle on average, against `max_batch` = 64;
 - the serial path adds at most one cycle (≤ 5 ms) to any decision, including
   setpoint forwarding.
@@ -284,8 +405,8 @@ requests and topics (I3–I5, I7, I9) and GCS observations (I12). The step:
    the state left by the events before it in the same batch. A `COMMAND_ACK`
    earlier in the batch can free the command slot for a later request.
 3. Time rules at `now_ns`, in this order: link timeout (T2), then lease
-   timeout (T6), then command-acknowledgement timeout (T9), then the logging
-   rule (LG). An input in the same cycle counts as arriving before the
+   timeout (T6), then command-acknowledgement timeout (T9), then upload
+   timeouts (U), then the logging rule (LG), then the heartbeat rule (HB). An input in the same cycle counts as arriving before the
    deadline check, so a heartbeat drained in the cycle that would expire the
    link keeps it up. Deadlines are inclusive (`≥`).
 4. Outputs: MAVLink frames in decision order; ROS 2 replies, then
@@ -310,6 +431,9 @@ requests and topics (I3–I5, I7, I9) and GCS observations (I12). The step:
 | DataFlash gap | block rules | Gap recorded in `log_gaps`; session continues | — |
 | Disk full or write error | writer | Session aborted (`STOP` sent); `log_state = error` | Next arming starts a new session if writes succeed |
 | ROS 2 middleware failure | transport, recorded `RosError` | Continue MAVLink relay and logging. With no clients, the lease expires (T6) | Transport restarts the node |
+| Mission computer unhealthy (route stale while airborne) | HB | Heartbeat withheld; after `FS_GCS_TIMEOUT` the autopilot flies the active route | Automatic: heartbeat resumes once a route uploads, but the autopilot stays in its failsafe mode until commanded |
+| Route upload fails | U | The previous route stays active; error in I16 | Next route |
+| GCS uploads a mission | observed (I12) | U0, with `gcs_mission_overwrite` reported. The next route re-lays the whole mission, overwriting the GCS's (see open decisions) | Automatic |
 | Gateway crash or panic | systemd | Process exits. The autopilot keeps flying on its own control and failsafes; GCS relay and logging stop | systemd restarts after 1 s; cold start in S1 (R10) |
 | SIGTERM / SIGINT | cu29 signal handler | Send `STOP` if logging, flush files, stop tasks, exit 0 | — |
 
@@ -418,6 +542,14 @@ stamps carried in the event payloads.
 | A17 / R11, G2 | S3, armed, airborne | holder sends DISARM | reply `in_flight`; no MAVLink output. Same request with state 1600 ms old → `state_unknown` | unit |
 | A18 / R11, G1–G6 | S3 | every command kind × {landed, airborne} × {armed, disarmed} × {mode} | the result matches table G for every pair; no force value ever appears in an output frame | unit (exhaustive) |
 | A19 / R12, G7 | S3, airborne in GUIDED | setpoints before ENGAGE is acknowledged and reported, then after | dropped `not_engaged`, then forwarded | unit + SITL |
+| A21 / R14, HB | S3, airborne, route verified at t | no further routes | heartbeats continue through t + 9999 ms; none after t + 10 000 ms; in SITL the autopilot enters AUTO and flies the route about 5 s later, lands at the route end | unit + SITL |
+| A22 / R14 | GCS attached | GCS sends frames with system id 245 | dropped by the relay, counted; the failsafe is not masked | transport |
+| A23 / R15 | U1 active A | the autopilot answers the slot-B write with `MISSION_ACK ERROR`, or one read-back item differs | U1 still active A; pointer untouched; a failsafe now flies A | unit + SITL |
+| A24 / R15 | U4 | pointer write times out | U0; the retry restores a verified pointer; heartbeat follows HB | unit |
+| A25 / R16 | flying the route in AUTO | new routes arrive | no mission writes; the routes queue; status shows `paused_auto` | unit |
+| A26 / R17, T4p | `mission_executive` holds the lease with ARM pending | `contingency_manager` acquires, then a default client acquires | contingency granted; the old pending command → `preempted`; later requests on the old lease → `preempted`; the default client → `held` | unit |
+| A27 / G8 | SITL, airborne, route verified | contingency manager: acquire, EXECUTE_CONTINGENCY | accepted; AUTO; the vehicle flies the route and lands | SITL |
+| A28 / RV | — | routes with a bad frame, 31 points, NaN, a point beyond 2 km, a low point | each rejected with its RV reason; nothing uploaded | unit |
 | A20 / R13 | SITL, logging, a GCS downloading all parameters | log disk made read-only, or the GCS socket blocked, for 10 s | setpoint latency stays within A12; the link reader never stalls; the log gap is recorded | SITL |
 
 An exhaustive state × event table and a seeded randomized trace check R1,
@@ -435,3 +567,8 @@ R2, R4 and R5 at the unit level.
 | Trajectory streamer and flight runner | Andrew | resolved (rev 2) | Plain ROS 2 nodes, to be replaced by more capable services later |
 | Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client rewrite (subtask 540) |
 | `INDI_CONTROLLER_STATUS` is new firmware scope (needed by G7 and I6) | Andrew | yes: setpoint gating | Approve with this revision |
+| The gateway, not the operator's GCS, is the autopilot's failsafe GCS (`MAV_GCS_SYSID 245`). As a result, losing the operator's GCS link triggers no failsafe, and joystick or RC override over MAVLink from the operator's GCS is ignored. The physical RC transmitter is unaffected | Andrew | yes: autopilot parameters | Confirm |
+| GCS mission uploads: the gateway re-lays the mission on the next route, overwriting the operator's mission (proposed), or yields the mission until a client re-enables it | Andrew | no | Confirm the proposal |
+| Who may publish `~/contingency_route`: any node (proposed for now), or only the lease holder / reserved ids | Andrew | no | Revisit with ROS 2 security |
+| Reserved lease ids are self-declared by clients. Authenticate them later with SROS2 or by restricting reserved ids to configured node names | Andrew | no: SITL; yes: hardware | Hardware bring-up |
+| TAKEOFF requires a fresh verified route (G3, proposed), so a takeoff cannot immediately lead to a failsafe | Andrew | no | Confirm |
