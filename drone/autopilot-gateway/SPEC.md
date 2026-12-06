@@ -2,7 +2,7 @@
 
 Status: draft for review
 Owner: Andrew Torgesen
-Spec revision: 1; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
+Spec revision: 2; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
 
 ## Purpose and boundary
 
@@ -31,7 +31,7 @@ The gateway is thin. It owns:
 Out of scope:
 
 - flight sequencing (takeoff → engage → trajectory), which stays in client
-  services;
+  services (plain ROS 2 nodes for now);
 - trajectory generation and timing;
 - missions, geofences and parameter management over ROS 2 (parameters stay
   available to the GCS through the relay);
@@ -75,6 +75,9 @@ assigns, and a `client_id` that the client supplies for diagnostics.
 | R8 | GCS-originated MAVLink reaches the autopilot unmodified in every state, including S1 (written as soon as the link exists) | always | A10 |
 | R9 | DataFlash streaming is requested only while the link is up and the logging condition (`log_mode`) holds. Received blocks are acknowledged, and written to the current file in sequence order without gaps or duplicates | S2, S3 | A11 |
 | R10 | After a restart the gateway grants no lease and sends no command until a client acquires a new lease. It adopts whatever the autopilot reports | startup | A13 |
+| R11 | A command is sent only if its state guard (table G) holds against fresh observed state. The gateway never sends ArduPilot's force values (`param2` 21196 or 2989) | always | A17, A18 |
+| R12 | A setpoint is forwarded only while the vehicle is armed, airborne, in GUIDED, and the autopilot reports the custom controller engaged (I14) | S3 | A19 |
+| R13 | Bulk traffic (DataFlash blocks, GCS relay, messages no rule uses) never enters the decision cycle. Disk or GCS stalls never delay reading the autopilot link or forwarding setpoints | always | A12, A20 |
 
 Physical outcomes when commanding stops:
 
@@ -96,8 +99,10 @@ Physical outcomes when commanding stops:
 | `lease_timeout` | 500 | ms since the last valid message from the lease holder | startup config |
 | `command_ack_timeout` | 1500 | ms from sending a command to its `COMMAND_ACK` | startup config |
 | `setpoint_rate_max` | 100 | Hz; minimum spacing 10 ms between forwarded setpoints | startup config |
+| `state_stale` | 1500 | ms; `HEARTBEAT` and `EXTENDED_SYS_STATE` older than this make the state unknown for the guards | startup config |
+| `log_queue` | 4096 | DataFlash blocks (≈ 800 kB) between the link reader and the file writer | compiled in |
 | `heartbeat_period` | 1000 | ms between gateway `HEARTBEAT`s to the autopilot | compiled in |
-| `stream_rates` | `LOCAL_POSITION_NED` 50, `ATTITUDE_QUATERNION` 50, `HEARTBEAT` 1, `SYS_STATUS` 2, `GPS_RAW_INT` 5, `EXTENDED_SYS_STATE` 2 | Hz, requested on each connect | startup config |
+| `stream_rates` | `LOCAL_POSITION_NED` 50, `ATTITUDE_QUATERNION` 50, `HEARTBEAT` 1, `SYS_STATUS` 2, `GPS_RAW_INT` 5, `EXTENDED_SYS_STATE` 2, `INDI_CONTROLLER_STATUS` 5 | Hz, requested on each connect | startup config |
 | `engage_aux_function` | 109 | ArduPilot aux function number for the custom controller | startup config |
 | `log_mode` | `while_armed` | `while_armed`, `always`, `off` | startup config |
 | `log_dir` | `/var/lib/autopilot-gateway/dataflash` | path | startup config |
@@ -112,7 +117,7 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 
 | ID | Direction / peer | Meaning and fields | Delivery contract |
 |----|------------------|--------------------|-------------------|
-| I1 | in / autopilot (MAVLink) | `HEARTBEAT` (mode, armed), `LOCAL_POSITION_NED`, `ATTITUDE_QUATERNION`, `GPS_RAW_INT`, `SYS_STATUS`, `EXTENDED_SYS_STATE` (landed), `STATUSTEXT`, `COMMAND_ACK`, `REMOTE_LOG_DATA_BLOCK`; every other message is only relayed to the GCS | Ordered per link. Only messages from system 1, component 1 update vehicle state |
+| I1 | in / autopilot (MAVLink) | Decision inputs: `HEARTBEAT` (mode, armed), `EXTENDED_SYS_STATE` (landed), `COMMAND_ACK`, `INDI_CONTROLLER_STATUS` (I14), and the state for I6: `LOCAL_POSITION_NED`, `ATTITUDE_QUATERNION`, `GPS_RAW_INT`, `SYS_STATUS`, `STATUSTEXT`. `REMOTE_LOG_DATA_BLOCK` goes to the DataFlash writer, and every message goes to the GCS relay; neither enters the decision cycle (R13) | Ordered per link. Only messages from system 1, component 1 update vehicle state |
 | I2 | out / autopilot (MAVLink) | `COMMAND_LONG`: `COMPONENT_ARM_DISARM`, `DO_SET_MODE`, `NAV_TAKEOFF`, `DO_AUX_FUNCTION` (engage), `SET_MESSAGE_INTERVAL`; `FLAT_SETPOINT` (dialect, I8); `REMOTE_LOG_BLOCK_STATUS`; gateway `HEARTBEAT` | Best effort. Commands are confirmed only by `COMMAND_ACK` (R3) and never retried automatically |
 | I3 | in / ROS 2 service `~/acquire_control` | request `{client_id}`; reply `{granted, lease_id, holder_client_id, reason}` | Reply in the cycle the request is drained. Granted when no valid lease exists and the link is up |
 | I4 | in / ROS 2 service `~/release_control` | request `{lease_id}`; reply `{released, reason}` | Reply in the cycle drained |
@@ -124,6 +129,7 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 | I10 | out / ROS 2 topic `~/status_text` | autopilot `STATUSTEXT` `{severity, text}` | Reliable, depth 50, in arrival order |
 | I11 | out / ROS 2 topic `~/gateway_status` | `{state, lease_holder, pending_command, drop counts by reason, gcs_peer, gcs_tx/rx counts, log_state, log_file, log_blocks_written, log_gaps}` | Reliable, depth 1; 2 Hz and on change |
 | I12 | both / GCS (UDP) | raw MAVLink frames | Relayed byte for byte in both directions, outside the decision logic (see the implementation mapping). GCS frames that command the vehicle (`COMMAND_LONG`, `SET_MODE`, `RC_CHANNELS_OVERRIDE`) are also reported to the decision logic as observations, for status only |
+| I14 | in / autopilot `INDI_CONTROLLER_STATUS` (custom dialect, new) | `{engaged, outer_loop_active, setpoint_age_ms, rotor_mode, rpm_fallback}` at 5 Hz | Observed, not commanded, controller state. It gates setpoints (R12) and is published in I6 (`custom_controller_active`) |
 | I13 | out / filesystem | DataFlash `.bin` files, one per streaming session, named `<UTC start>_<session>.bin` | Blocks written in sequence order (R9). A session ends on `STOP`, link loss or the autopilot's 10 s timeout |
 
 Clock domains: decision time is the gateway's monotonic cycle time (`now_ns`
@@ -143,7 +149,7 @@ effects: none.
 | State ID / name | Meaning and invariant | Entry / exit effects |
 |-----------------|-----------------------|----------------------|
 | S1 / Disconnected | No autopilot heartbeat within `link_timeout`. No lease, no pending command, no setpoints forwarded. `acquire_control` and `command` are rejected `link_down` | Entry: publish status |
-| S2 / Connected (composite) | Autopilot heartbeat is fresh. Default leaf S2a on entry. No history | Entry: request `stream_rates`; evaluate logging (G4) |
+| S2 / Connected (composite) | Autopilot heartbeat is fresh. Default leaf S2a on entry. No history | Entry: request `stream_rates`; evaluate logging (LG) |
 | S2a / Uncontrolled | Link up, no valid lease. Commands and setpoints are rejected or dropped `no_lease` | none |
 | S3 / Controlled | Link up, one valid lease (holder `H`). Commands and setpoints from `H` are processed | Entry: record holder, reset `lease_last_ns`. Exit: clear lease; fail any pending command (`link_lost` or `lease_lost`) |
 
@@ -158,21 +164,22 @@ containment.
 | T4 | S3 | `acquire_control` | — | S3 (internal) | reply `granted = false, holder_client_id`, reason `held` (also when the holder asks again: a client re-acquires only after release or expiry) |
 | T5 | S3 | `release_control` | `lease_id` matches | S2a | reply `released`; exit effects (pending command → `lease_lost`) |
 | T6 | S3 | cycle end | `now − lease_last_ns ≥ lease_timeout` | S2a | exit effects; status reason `lease_expired` |
-| T7 | S3 | `command` | `lease_id` matches, no pending command, request valid | S3 (internal) | send `COMMAND_LONG`; record pending `{kind, sent_ns}`; renew lease |
+| T7 | S3 | `command` | `lease_id` matches, no pending command, request valid, state guard (table G) holds | S3 (internal) | send `COMMAND_LONG`; record pending `{kind, sent_ns}`; renew lease |
 | T8 | S3 | `COMMAND_ACK` | matches the pending command id | S3 (internal) | reply `accepted` (`MAV_RESULT_ACCEPTED`) or `rejected` with `mav_result`; clear pending |
 | T9 | S3 | cycle end | pending and `now − sent_ns ≥ command_ack_timeout` | S3 (internal) | reply `timeout`; clear pending |
-| T10 | S3 | `flat_setpoint` | `lease_id` matches and `now − last_forward_ns ≥ 10 ms` | S3 (internal) | send `FLAT_SETPOINT`; `last_forward_ns = now`; renew lease |
+| T10 | S3 | `flat_setpoint` | `lease_id` matches, G7 holds, and `now − last_forward_ns ≥ 10 ms` | S3 (internal) | send `FLAT_SETPOINT`; `last_forward_ns = now`; renew lease |
 | T11 | S3 | `keepalive` | `lease_id` matches | S3 (internal) | renew lease |
 
 Rejections and drops, checked in this order, first failure reported:
 
 - `command` (I5) in S1 → `link_down`; in S2a → `no_lease`; in S3 with the
   wrong `lease_id` → `denied`; with a command pending → `busy`; with invalid
-  fields (unknown mode name, takeoff altitude outside 0.5–100 m) → `invalid`.
+  fields (unknown mode name, takeoff altitude outside 0.5–100 m) → `invalid`;
+  stale state → `state_unknown`; failed state guard → its table G reason.
   None of these renew the lease or send anything.
 - `flat_setpoint` (I7) is dropped and counted by reason: `link_down`,
-  `no_lease`, `wrong_lease`, `rate_limited`, `non_finite` (any NaN or infinite
-  field).
+  `no_lease`, `wrong_lease`, `non_finite` (any NaN or infinite field),
+  `not_flying`, `not_engaged`, `rate_limited`, in that order.
 - `release_control` with the wrong `lease_id` → `released = false`, reason
   `not_holder`. In S1 or S2a → `released = false`, reason `no_lease`.
 - `keepalive` with the wrong lease is ignored and counted.
@@ -191,9 +198,45 @@ Command translation (T7):
 | TAKEOFF | `MAV_CMD_NAV_TAKEOFF` | p7 = `altitude_m` above home |
 | ENGAGE_CUSTOM / DISENGAGE_CUSTOM | `MAV_CMD_DO_AUX_FUNCTION` | p1 = `engage_aux_function`, p2 = 2 (high) / 0 (low) |
 
-Logging rules (orthogonal to the lease; G4 is evaluated at each cycle end):
+State guards (table G), checked after the lease, busy and field checks.
+They are checked against the vehicle state as observed before this event in
+the cycle. "Fresh" means the latest `HEARTBEAT` and `EXTENDED_SYS_STATE` are
+within `state_stale`; otherwise the command is rejected `state_unknown`. The
+autopilot applies its own checks after these, and its rejection comes back as
+`rejected` with the `MAV_RESULT` (R3).
 
-- `want_log = link_up ∧ (log_mode = always ∨ (log_mode = while_armed ∧ armed))`
+| ID | Command | Allowed when (observed) | Rejection reason |
+|----|---------|-------------------------|------------------|
+| G1 | ARM | disarmed ∧ landed | `already_armed`, `not_landed` |
+| G2 | DISARM | armed ∧ landed. Never forced. ArduPilot also refuses a MAVLink disarm in flight | `not_armed`, `in_flight` |
+| G3 | TAKEOFF | armed ∧ landed ∧ mode GUIDED | `not_armed`, `not_landed`, `not_guided` |
+| G4 | SET_MODE | Target in {GUIDED, LOITER, LAND, RTL} at any time; also {ALT_HOLD, STABILIZE} only while landed, because manual-throttle modes airborne need a pilot | `mode_not_allowed`, `manual_mode_in_flight` |
+| G5 | ENGAGE_CUSTOM | armed ∧ airborne ∧ mode GUIDED | `not_armed`, `not_airborne`, `not_guided` |
+| G6 | DISENGAGE_CUSTOM | always (the safe direction: back to the stock controller) | — |
+| G7 | setpoint (I7) | armed ∧ airborne ∧ GUIDED ∧ `engaged` from I14 within `state_stale` | dropped `not_flying` or `not_engaged` |
+
+When several guard conditions fail, the first one in the listed order is
+reported. Commands that are not in this table (force-disarm, flight
+termination, parameter writes) are not available to ROS 2 clients. The pilot
+and the GCS operator keep them.
+
+Protection against out-of-sequence commands, from first check to last:
+
+1. only the lease holder is heard;
+2. one command is in flight at a time (`busy`);
+3. table G against observed state;
+4. the autopilot's own checks;
+5. the pilot's RC and the GCS above everything.
+
+For example, a DISARM sent in the air:
+
+- from a non-holder → `denied`;
+- from the holder → `in_flight`, and nothing is sent;
+- if the gateway's landed state were wrong, ArduPilot would still refuse it.
+
+Logging rules (orthogonal to the lease; rule LG is evaluated at each cycle end):
+
+- LG: `want_log = link_up ∧ (log_mode = always ∨ (log_mode = while_armed ∧ armed))`
 - Rising edge of `want_log` → open a new session and send
   `REMOTE_LOG_BLOCK_STATUS{seqno = START, status = ACK}`.
 - Falling edge → send `STOP` and close the session once the block-handling
@@ -207,6 +250,30 @@ Logging rules (orthogonal to the lease; G4 is evaluated at each cycle end):
 
 ## Ordering and time
 
+**What is serial, and what is not.** Only decision inputs pass through the
+200 Hz cycle, and they are processed serially in arrival order. That is
+deliberate: it is what makes decisions reproducible and replayable. The load
+is small:
+
+- about 110 telemetry messages/s at the configured `stream_rates`, plus 50
+  setpoints/s and occasional requests;
+- under one event per 5 ms cycle on average, against `max_batch` = 64;
+- the serial path adds at most one cycle (≤ 5 ms) to any decision, including
+  setpoint forwarding.
+
+Everything high-volume runs on the MAVLink transport's own threads and never
+waits for the cycle (R13):
+
+| Thread | Work | Never blocks on |
+|--------|------|-----------------|
+| Link reader | Reads and parses the autopilot link. Routes decision inputs to the cycle, DataFlash blocks to the log queue, and every frame to the GCS relay queue | Disk, GCS socket, the cycle. Its queues are bounded and drop instead of blocking (below) |
+| Link writer | The only writer to the autopilot link. Takes frames from the cycle first and GCS frames second, so setpoints are not delayed behind a GCS parameter download | — |
+| GCS relay | UDP socket to the GCS: forwards autopilot frames out and hands GCS frames to the link writer | — |
+| DataFlash writer | Acknowledges, reorders and writes blocks to the file | A full `log_queue` drops the newest block without acknowledging it, so ArduPilot resends it later. This shows up as a gap only if it never arrives |
+
+The cycle decides only when logging starts and stops (rule LG). It receives
+the writer's statistics as an event once per second.
+
 One cycle (`cycle_rate` = 200 Hz) is one `Cycle { now_ns, events }`. Its
 events are every input drained from the merged inbound queue, up to
 `max_batch`, in arrival order. Inputs are autopilot messages (I1), ROS 2
@@ -218,7 +285,7 @@ requests and topics (I3–I5, I7, I9) and GCS observations (I12). The step:
    earlier in the batch can free the command slot for a later request.
 3. Time rules at `now_ns`, in this order: link timeout (T2), then lease
    timeout (T6), then command-acknowledgement timeout (T9), then the logging
-   rule (G4). An input in the same cycle counts as arriving before the
+   rule (LG). An input in the same cycle counts as arriving before the
    deadline check, so a heartbeat drained in the cycle that would expire the
    link keeps it up. Deadlines are inclusive (`≥`).
 4. Outputs: MAVLink frames in decision order; ROS 2 replies, then
@@ -253,9 +320,14 @@ operator own those cases.
 
 ## Implementation mapping and capability gaps
 
-- **Crate:** `autopilot-gateway` (binary plus library) in a new repository,
+- **Crate:** `autopilot-gateway` (binary plus library) in its own repository,
   `goromal/autopilot-gateway`, built on msrs. MAVLink types come from the
-  `mavlink` crate, with the fork's dialect XML compiled by `mavlink-bindgen`.
+  `mavlink` crate, with the dialect XML from `goromal/mavlink` compiled by
+  `mavlink-bindgen`.
+- **Dialect:** `FLAT_SETPOINT` (id 42600) and `INDI_CONTROLLER_STATUS` (id
+  42601) are defined in a fork, `goromal/mavlink`. The ArduPilot fork's
+  `modules/mavlink` submodule points at it, and the gateway builds from the
+  same XML revision.
 - **Store:** `GatewayStore` holds vehicle state, the lease `{lease_id,
   client_id, lease_last_ns}`, the pending command, setpoint timing, logging
   edge state and counters. Pure queries: `check_command`, `check_setpoint`,
@@ -271,13 +343,11 @@ operator own those cases.
     (`Mav(frame)`, `RosReply{correlation_id, ..}`, `RosPublish(..)`,
     `Log(Start | Stop)`).
 - **Transports:** both are new msrs crates (Vikunja subtask 537).
-  - `msrs-transport-mavlink`: owns the autopilot and GCS sockets. It does the
-    raw GCS relay on its own thread, outside the DAG, so relayed bytes are
-    not in the copperlists. It also reports parsed autopilot messages and
-    GCS-command observations as recorded inputs. DataFlash blocks are
-    handled here too: acknowledgements, reordering and file writes. The DAG
-    decides only start and stop, and receives per-cycle block statistics.
-    This keeps about 50–100 kB/s of log data out of the copperlists.
+  - `msrs-transport-mavlink`: owns the autopilot and GCS sockets, with the
+    four threads under Ordering and time. Only decision inputs and
+    GCS-command observations reach the DAG as recorded events. The GCS
+    relay and the DataFlash blocks stay on transport threads, which keeps
+    about 50–100 kB/s of log data out of the copperlists.
   - `msrs-transport-r2r`: owns the ROS 2 node, services and topics. It keeps
     pending service requests by correlation id and answers them when the
     gateway emits the reply.
@@ -345,6 +415,10 @@ stamps carried in the event payloads.
 | A14 / end to end | SITL | the flight runner and trajectory streamer fly the trajectory battery over the gateway | trajectory and drag-rejection checks pass at parity with the DDS path | VM |
 | A15 / replay | the A14 run's copper log | replay gate | bit-identical; the negative control fails | replay |
 | A16 / lifecycle | running | SIGTERM | `STOP` sent, file closed, exit code 0 | daemon |
+| A17 / R11, G2 | S3, armed, airborne | holder sends DISARM | reply `in_flight`; no MAVLink output. Same request with state 1600 ms old → `state_unknown` | unit |
+| A18 / R11, G1–G6 | S3 | every command kind × {landed, airborne} × {armed, disarmed} × {mode} | the result matches table G for every pair; no force value ever appears in an output frame | unit (exhaustive) |
+| A19 / R12, G7 | S3, airborne in GUIDED | setpoints before ENGAGE is acknowledged and reported, then after | dropped `not_engaged`, then forwarded | unit + SITL |
+| A20 / R13 | SITL, logging, a GCS downloading all parameters | log disk made read-only, or the GCS socket blocked, for 10 s | setpoint latency stays within A12; the link reader never stalls; the log gap is recorded | SITL |
 
 An exhaustive state × event table and a seeded randomized trace check R1,
 R2, R4 and R5 at the unit level.
@@ -353,10 +427,11 @@ R2, R4 and R5 at the unit level.
 
 | Decision / assumption | Owner | Blocks implementation? | Resolution / evidence needed |
 |-----------------------|-------|------------------------|------------------------------|
-| Where the MAVLink dialect lives: a fork of `ardupilot/mavlink` (submodule) carrying `FLAT_SETPOINT`, or a small extra XML included by `ardupilotmega.xml` | Andrew | yes: firmware and gateway | Choose before firmware work. Both firmware and gateway build from the same XML |
-| `FLAT_SETPOINT` message id (proposal: 42600, in a range unused by `ardupilotmega`) | Andrew | yes: firmware | Confirm the id |
-| Should GCS commands be blocked while a client holds the lease? (proposed: never) | Andrew | no | Revisit if a GCS and an autonomy client conflict in testing |
-| Telemetry log (`.tlog`) as well as DataFlash | Andrew | no | Add later if wanted |
-| MAVLink 2 signing on the autopilot link | Andrew | no | Hardware bring-up |
-| Clock for trajectory timing: clients use autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client redesign (subtask 540) |
-| Which other mission-computer services become msrs services (trajectory streamer, flight runner) rather than plain ROS 2 nodes | Andrew | no: gateway | Separate specs in this folder if yes |
+| Dialect location | Andrew | resolved (rev 2) | Fork `goromal/mavlink`; ArduPilot submodule and gateway build from the same revision |
+| Message ids | Andrew | resolved (rev 2) | `FLAT_SETPOINT` 42600, `INDI_CONTROLLER_STATUS` 42601 |
+| GCS commands blocked while a client holds the lease? | Andrew | resolved (rev 2) | Never |
+| Telemetry log (`.tlog`) | Andrew | resolved (rev 2) | DataFlash only |
+| MAVLink 2 signing on the autopilot link | Andrew | resolved (rev 2) | Not now; revisit at hardware bring-up |
+| Trajectory streamer and flight runner | Andrew | resolved (rev 2) | Plain ROS 2 nodes, to be replaced by more capable services later |
+| Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client rewrite (subtask 540) |
+| `INDI_CONTROLLER_STATUS` is new firmware scope (needed by G7 and I6) | Andrew | yes: setpoint gating | Approve with this revision |
