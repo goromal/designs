@@ -2,7 +2,7 @@
 
 Status: draft for review
 Owner: Andrew Torgesen
-Spec revision: 3; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
+Spec revision: 4; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
 
 ## Purpose and boundary
 
@@ -147,6 +147,7 @@ Physical outcomes when commanding stops:
 | `mission_step_timeout` | 500 | ms for each mission-protocol exchange | startup config |
 | `upload_deadline` | 3000 | ms for one whole upload (write, verify, point, verify) | startup config |
 | `lease_classes` | `contingency_manager` → 0, `mission_executive` → 1, default → 2 | client id → priority | startup config |
+| `route_source` | `contingency_manager_only` (default); this deployment sets `any` while the trajectory streamer publishes routes | `any`: accept routes from any `client_id`. `contingency_manager_only`: accept only the `client_id` with lease class 0 | startup config |
 | `stream_rates` | `LOCAL_POSITION_NED` 50, `ATTITUDE_QUATERNION` 50, `HEARTBEAT` 1, `SYS_STATUS` 2, `GPS_RAW_INT` 5, `EXTENDED_SYS_STATE` 2, `INDI_CONTROLLER_STATUS` 5 | Hz, requested on each connect | startup config |
 | `engage_aux_function` | 109 | ArduPilot aux function number for the custom controller | startup config |
 | `log_mode` | `while_armed` | `while_armed`, `always`, `off` | startup config |
@@ -176,7 +177,7 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 | I11 | out / ROS 2 topic `~/gateway_status` | `{state, lease_holder, pending_command, drop counts by reason, gcs_peer, gcs_tx/rx counts, log_state, log_file, log_blocks_written, log_gaps}` | Reliable, depth 1; 2 Hz and on change |
 | I12 | both / GCS (UDP) | raw MAVLink frames | Relayed byte for byte in both directions, outside the decision logic (see the implementation mapping). GCS frames that command the vehicle (`COMMAND_LONG`, `SET_MODE`, `RC_CHANNELS_OVERRIDE`) are also reported to the decision logic as observations, for status only |
 | I14 | in / autopilot `INDI_CONTROLLER_STATUS` (custom dialect, new) | `{engaged, outer_loop_active, setpoint_age_ms, rotor_mode, rpm_fallback}` at 5 Hz | Observed, not commanded, controller state. It gates setpoints (R12) and is published in I6 (`custom_controller_active`) |
-| I15 | in / ROS 2 topic `~/contingency_route` | `nav_msgs/Path`, `header.frame_id` = `local_ned` (EKF origin, NED, m). Points in flight order; the last point is the landing spot (its altitude is ignored) | Reliable, depth 1, any publisher (see open decisions). Validated (rule RV), then uploaded. A newer route replaces a queued one; the one being uploaded finishes first |
+| I15 | in / ROS 2 topic `~/contingency_route` | `ContingencyRoute {client_id, path: nav_msgs/Path}`. `path.header.frame_id` = `local_ned` (EKF origin, NED, m). Points in flight order; the last point is the landing spot (its altitude is ignored) | Reliable, depth 1. Source check per `route_source`, then validation (RV), then upload. A newer route replaces a queued one; the one being uploaded finishes first |
 | I16 | out / ROS 2 topic `~/contingency_status` | `{active_slot, active_route_age_ms, active_points, upload_state, last_error, heartbeat: sending \| withheld(reason), autopilot_in_contingency}` | Reliable, depth 1; on change and at 2 Hz |
 | I17 | both / autopilot mission protocol (waypoint type only) | out: `MISSION_COUNT`, `MISSION_WRITE_PARTIAL_LIST`, `MISSION_ITEM_INT`, `MISSION_REQUEST_INT` (read-back); in: `MISSION_REQUEST_INT`, `MISSION_ITEM_INT`, `MISSION_ACK`, `GPS_GLOBAL_ORIGIN`, `MISSION_CURRENT` | Decision inputs (they enter the cycle). Every exchange has `mission_step_timeout` |
 | I13 | out / filesystem | DataFlash `.bin` files, one per streaming session, named `<UTC start>_<session>.bin` | Blocks written in sequence order (R9). A session ends on `STOP`, link loss or the autopilot's 10 s timeout |
@@ -319,6 +320,9 @@ item numbers are fixed, with N = `slot_items`:
 
 **Route validation (RV)** checks, first failure reported:
 
+- source: with `route_source = contingency_manager_only`, `client_id` must be
+  the class-0 id, else `unauthorized_source`. The id is self-declared, the
+  same trust as leases (see open decisions);
 - frame `local_ned`;
 - 2 ≤ points ≤ `route_points_max`;
 - every coordinate finite;
@@ -550,6 +554,7 @@ stamps carried in the event payloads.
 | A26 / R17, T4p | `mission_executive` holds the lease with ARM pending | `contingency_manager` acquires, then a default client acquires | contingency granted; the old pending command → `preempted`; later requests on the old lease → `preempted`; the default client → `held` | unit |
 | A27 / G8 | SITL, airborne, route verified | contingency manager: acquire, EXECUTE_CONTINGENCY | accepted; AUTO; the vehicle flies the route and lands | SITL |
 | A28 / RV | — | routes with a bad frame, 31 points, NaN, a point beyond 2 km, a low point | each rejected with its RV reason; nothing uploaded | unit |
+| A29 / RV source | `route_source = contingency_manager_only` | a valid route from `trajectory_streamer`, then the same route from `contingency_manager` | first rejected `unauthorized_source`, nothing uploaded; second uploaded. With `route_source = any`, both are uploaded | unit |
 | A20 / R13 | SITL, logging, a GCS downloading all parameters | log disk made read-only, or the GCS socket blocked, for 10 s | setpoint latency stays within A12; the link reader never stalls; the log gap is recorded | SITL |
 
 An exhaustive state × event table and a seeded randomized trace check R1,
@@ -567,8 +572,8 @@ R2, R4 and R5 at the unit level.
 | Trajectory streamer and flight runner | Andrew | resolved (rev 2) | Plain ROS 2 nodes, to be replaced by more capable services later |
 | Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client rewrite (subtask 540) |
 | `INDI_CONTROLLER_STATUS` is new firmware scope (needed by G7 and I6) | Andrew | yes: setpoint gating | Approve with this revision |
-| The gateway, not the operator's GCS, is the autopilot's failsafe GCS (`MAV_GCS_SYSID 245`). As a result, losing the operator's GCS link triggers no failsafe, and joystick or RC override over MAVLink from the operator's GCS is ignored. The physical RC transmitter is unaffected | Andrew | yes: autopilot parameters | Confirm |
-| GCS mission uploads: the gateway re-lays the mission on the next route, overwriting the operator's mission (proposed), or yields the mission until a client re-enables it | Andrew | no | Confirm the proposal |
-| Who may publish `~/contingency_route`: any node (proposed for now), or only the lease holder / reserved ids | Andrew | no | Revisit with ROS 2 security |
-| Reserved lease ids are self-declared by clients. Authenticate them later with SROS2 or by restricting reserved ids to configured node names | Andrew | no: SITL; yes: hardware | Hardware bring-up |
-| TAKEOFF requires a fresh verified route (G3, proposed), so a takeoff cannot immediately lead to a failsafe | Andrew | no | Confirm |
+| The gateway is the autopilot's failsafe GCS (`MAV_GCS_SYSID 245`). Losing the operator's GCS link triggers no failsafe; MAVLink joystick and RC override from the operator's GCS are ignored; the physical RC transmitter is unaffected | Andrew | resolved (rev 4) | Accepted |
+| GCS mission uploads | Andrew | resolved (rev 4) | The gateway re-lays its mission on the next route, overwriting the operator's, and reports `gcs_mission_overwrite` |
+| Who may publish contingency routes | Andrew | resolved (rev 4) | Config `route_source`: `any`, or the reserved contingency id only (default) |
+| Reserved ids are self-declared by clients | Andrew | no: SITL; yes: hardware | Authenticate at hardware bring-up (SROS2 or configured node names) |
+| TAKEOFF requires a fresh verified route (G3) | Andrew | resolved (rev 4) | Accepted |
