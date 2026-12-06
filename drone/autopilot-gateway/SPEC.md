@@ -2,7 +2,7 @@
 
 Status: draft for review
 Owner: Andrew Torgesen
-Spec revision: 5; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
+Spec revision: 6; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
 
 ## Purpose and boundary
 
@@ -27,9 +27,10 @@ The gateway is thin. It owns:
 - **Telemetry:** vehicle state and status text are published on ROS 2.
 - **Ground station:** raw, bidirectional MAVLink relay to one GCS endpoint.
 - **DataFlash:** streaming the autopilot's log over MAVLink to files.
-- **Link log:** a record of every frame on the autopilot link, in both
-  directions. Together with the autopilot's own DataFlash entries, this
-  covers everything exchanged between gateway and autopilot (R18).
+- **Link log (optional, `link_log_enabled`):** a record of every frame on
+  the autopilot link, in both directions. With the autopilot's own DataFlash
+  entries, which are always on, it covers everything exchanged between
+  gateway and autopilot (R18).
 - **Contingency route:** it converts the latest contingency route from the
   mission computer into a waypoint mission and keeps it on the autopilot,
   using two upload slots so a failed upload never damages the route in use.
@@ -104,7 +105,7 @@ manager cannot hold the vehicle forever.
 | R15 | Once the first route is verified, the slot the jump pointer selects always holds a complete, read-back-verified route. Any failure during an upload leaves the previous slot and the pointer unchanged | after the first verified route | A23, A24 |
 | R16 | The gateway never writes the mission while the autopilot is in AUTO (a contingency route may be executing) | always | A25 |
 | R17 | A lease is preempted only by a strictly higher priority class. The `contingency_manager` lease is never preempted; it ends only by release or expiry | always | A26 |
-| R18 | Every frame crossing the autopilot link, in either direction, is in the gateway's link log with its send or receive time. Every `FLAT_SETPOINT`, mission item written over MAVLink, command and `INDI_CONTROLLER_STATUS` is also recorded by the autopilot in DataFlash, and the two records join exactly (table LC). Logging never blocks the link | always | A30 |
+| R18 | Every `FLAT_SETPOINT`, mission item written over MAVLink, command and `INDI_CONTROLLER_STATUS` is recorded by the autopilot in DataFlash (table LC). With `link_log_enabled`, every frame crossing the autopilot link in either direction is also in the gateway's link log with its send or receive time, and the two records join exactly. Logging never blocks the link | always; link log when enabled | A30, A31 |
 | R13 | Bulk traffic (DataFlash blocks, GCS relay, messages no rule uses) never enters the decision cycle. Disk or GCS stalls never delay reading the autopilot link or forwarding setpoints | always | A12, A20 |
 
 Physical outcomes when the mission computer fails, by design:
@@ -156,6 +157,7 @@ Physical outcomes when commanding stops:
 | `engage_aux_function` | 109 | ArduPilot aux function number for the custom controller | startup config |
 | `log_mode` | `while_armed` | `while_armed`, `always`, `off` | startup config |
 | `log_dir` | `/var/lib/autopilot-gateway/dataflash` | path | startup config |
+| `link_log_enabled` | false | write the `.tlog` link log. When false, the link-log writer thread is not started and nothing is queued for it | startup config |
 | `link_log_dir` | `/var/lib/autopilot-gateway/tlog` | path; one `.tlog` per arming session (rule LG's edges), plus one for disarmed time | startup config |
 | `link_log_data_blocks` | false | include `REMOTE_LOG_DATA_BLOCK` frames in the link log. Off by default: they are the DataFlash file itself | startup config |
 | `link_log_queue` | 16384 | frames between the link threads and the link-log writer | compiled in |
@@ -382,7 +384,9 @@ operator must command a new mode.
 
 ### Logging coverage (LC)
 
-Two records cover the link. The gateway's link log is a standard `.tlog`
+Two records cover the link. The autopilot's DataFlash entries below are
+always on. The gateway's link log is optional (`link_log_enabled`, off for
+now). When enabled it is a standard `.tlog`
 (pymavlink and MAVExplorer read it) holding every frame in both directions:
 
 - commands, setpoints and mission traffic from the gateway;
@@ -403,6 +407,10 @@ own clock:
 | Telemetry, `STATUSTEXT`, `GPS_GLOBAL_ORIGIN` | every frame received | the source data (`ATT`, `POS`, `XKF1`, `MSG`, `ORGN`, …) | time |
 | Relayed GCS frames | every frame, both directions, marked by source | `MAVC` and `MISW` when they command or write the mission | time |
 | `TIMESYNC` | every request and reply | — | gives the gateway↔autopilot clock offset for joining by time |
+
+With the link log off, the DataFlash column still covers every setpoint,
+command, mission write, heartbeat and status message. What is lost is the
+gateway-side send time of each frame and the raw relayed GCS traffic.
 
 The gateway sends `TIMESYNC` every `timesync_period`. ArduPilot answers it,
 so the offset between the gateway's clock and the autopilot's boot clock is
@@ -440,7 +448,7 @@ waits for the cycle (R13):
 | Link reader | Reads and parses the autopilot link. Routes decision inputs to the cycle, DataFlash blocks to the log queue, and every frame to the GCS relay queue | Disk, GCS socket, the cycle. Its queues are bounded and drop instead of blocking (below) |
 | Link writer | The only writer to the autopilot link. Takes frames from the cycle first and GCS frames second, so setpoints are not delayed behind a GCS parameter download | — |
 | GCS relay | UDP socket to the GCS: forwards autopilot frames out and hands GCS frames to the link writer | — |
-| Link-log writer | Appends every frame the link reader receives and the link writer sends to the `.tlog`, with gateway monotonic and UTC times | A full `link_log_queue` drops frames and counts them (`link_log_dropped`). The link threads never wait on it |
+| Link-log writer (only with `link_log_enabled`) | Appends every frame the link reader receives and the link writer sends to the `.tlog`, with gateway monotonic and UTC times | A full `link_log_queue` drops frames and counts them (`link_log_dropped`). The link threads never wait on it |
 | DataFlash writer | Acknowledges, reorders and writes blocks to the file | A full `log_queue` drops the newest block without acknowledging it, so ArduPilot resends it later. This shows up as a gap only if it never arrives |
 
 The cycle decides only when logging starts and stops (rule LG). It receives
@@ -519,7 +527,8 @@ operator own those cases.
     `Log(Start | Stop)`).
 - **Transports:** both are new msrs crates (Vikunja subtask 537).
   - `msrs-transport-mavlink`: owns the autopilot and GCS sockets, with the
-    five threads under Ordering and time. Only decision inputs and
+    threads under Ordering and time (four, plus the link-log writer when
+    enabled). Only decision inputs and
     GCS-command observations reach the DAG as recorded events. The GCS
     relay and the DataFlash blocks stay on transport threads, which keeps
     about 50–100 kB/s of log data out of the copperlists.
@@ -602,7 +611,8 @@ stamps carried in the event payloads.
 | A27 / G8 | SITL, airborne, route verified | contingency manager: acquire, EXECUTE_CONTINGENCY | accepted; AUTO; the vehicle flies the route and lands | SITL |
 | A28 / RV | — | routes with a bad frame, 31 points, NaN, a point beyond 2 km, a low point | each rejected with its RV reason; nothing uploaded | unit |
 | A29 / RV source | `route_source = contingency_manager_only` | a valid route from `trajectory_streamer`, then the same route from `contingency_manager` | first rejected `unauthorized_source`, nothing uploaded; second uploaded. With `route_source = any`, both are uploaded | unit |
-| A30 / R18 | SITL flight over the gateway: takeoff, trajectory, one route upload every 5 s, landing | compare the `.tlog` with the DataFlash `.bin` | every sent `FLAT_SETPOINT` `seq` has one `FSP` with identical values. Every sent `COMMAND_LONG` has one `MAVC`. Every stored mission item has one `MISW`. The `TIMESYNC` offset joins records within 2 ms. `link_log_dropped` = 0 | SITL |
+| A31 / R18 | SITL flight over the gateway with `link_log_enabled` false | count gateway-sent setpoints, commands and mission items (gateway status counters) against the DataFlash `.bin` | every sent setpoint `seq` has one `FSP`; every command one `MAVC`; every stored item one `MISW`; no `.tlog` file exists and no link-log thread runs | SITL |
+| A30 / R18 | SITL flight over the gateway with `link_log_enabled` true: takeoff, trajectory, one route upload every 5 s, landing | compare the `.tlog` with the DataFlash `.bin` | every sent `FLAT_SETPOINT` `seq` has one `FSP` with identical values. Every sent `COMMAND_LONG` has one `MAVC`. Every stored mission item has one `MISW`. The `TIMESYNC` offset joins records within 2 ms. `link_log_dropped` = 0 | SITL |
 | A20 / R13 | SITL, logging, a GCS downloading all parameters | log disk made read-only, or the GCS socket blocked, for 10 s | setpoint latency stays within A12; the link reader never stalls; the log gap is recorded | SITL |
 
 An exhaustive state × event table and a seeded randomized trace check R1,
@@ -615,7 +625,7 @@ R2, R4 and R5 at the unit level.
 | Dialect location | Andrew | resolved (rev 2) | Fork `goromal/mavlink`; ArduPilot submodule and gateway build from the same revision |
 | Message ids | Andrew | resolved (rev 2) | `FLAT_SETPOINT` 42600, `INDI_CONTROLLER_STATUS` 42601 |
 | GCS commands blocked while a client holds the lease? | Andrew | resolved (rev 2) | Never |
-| Telemetry log (`.tlog`) | Andrew | resolved (rev 5) | Superseded: full link coverage needs a link log of every frame, plus new DataFlash entries (LC) |
+| Telemetry log (`.tlog`) | Andrew | resolved (rev 6) | Available behind `link_log_enabled`, off for now. The DataFlash coverage in LC is always on |
 | MAVLink 2 signing on the autopilot link | Andrew | resolved (rev 2) | Not now; revisit at hardware bring-up |
 | Trajectory streamer and flight runner | Andrew | resolved (rev 2) | Plain ROS 2 nodes, to be replaced by more capable services later |
 | Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client rewrite (subtask 540) |
