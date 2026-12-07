@@ -165,7 +165,7 @@ Physical outcomes when commanding stops:
 | `link_log_queue` | 16384 | frames between the link threads and the link-log writer | compiled in |
 | `timesync_period` | 1000 | ms between `TIMESYNC` requests used to align gateway and autopilot clocks | compiled in |
 | `autopilot_endpoint` | `tcp:127.0.0.1:5760` (SITL), serial device and baud on hardware | — | startup config |
-| `gcs_endpoint` | `udp:0.0.0.0:14550` | listen address; the first sender becomes the peer | startup config |
+| `gcs_endpoint` | `udp:0.0.0.0:14550` | listen address; every address that sent a frame in the last 10 s is a peer and receives the autopilot's frames, so a ground station and test tools can attach together | startup config |
 | `gateway_sysid` / component | 245 / 191 (`MAV_COMP_ID_ONBOARD_COMPUTER`) | MAVLink ids; must equal the autopilot's `MAV_GCS_SYSID` | startup config |
 | Autopilot parameters the design relies on | `FS_GCS_ENABLE 6` (AUTO landing sequence, else RTL), `FS_GCS_TIMEOUT 5`, `MAV_GCS_SYSID 245`, `MAV_GCS_SYSID_HI 0`, `FS_OPTIONS` bit 1 clear (GUIDED is not exempt) | — | checked by the gateway on connect; a mismatch is published as `params_mismatch` and blocks TAKEOFF |
 
@@ -181,7 +181,7 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 | I3 | in / ROS 2 service `~/acquire_control` | request `{client_id}`; reply `{granted, lease_id, priority, holder_client_id, reason}` | Reply in the cycle the request is drained. Granted when the link is up and either no lease exists or the requester's class outranks the holder's (L5) |
 | I4 | in / ROS 2 service `~/release_control` | request `{lease_id}`; reply `{released, reason}` | Reply in the cycle drained |
 | I5 | in / ROS 2 service `~/command` | request `{lease_id, kind: ARM \| DISARM \| SET_MODE \| TAKEOFF \| ENGAGE_CUSTOM \| DISENGAGE_CUSTOM \| EXECUTE_CONTINGENCY, mode, altitude_m}`; reply `{result: accepted \| rejected \| denied \| busy \| timeout \| link_lost \| invalid, mav_result, reason}` | Reply when the result is known (R3). `accepted` means the autopilot accepted the command, not that it completed physically; clients confirm completion from I6 |
-| I6 | out / ROS 2 topic `~/vehicle_state` | `{link_up, armed, mode, landed, custom_controller_active, position_ned_m, velocity_ned_mps, attitude_quat, gps_fix, battery_v, battery_pct, autopilot_time_boot_ms, received_stamp}` | Reliable, depth 1. Published in each cycle in which new state arrived |
+| I6 | out / ROS 2 topic `~/vehicle_state` | `{link_up, armed, mode, landed, custom_controller_active, position_ned_m, velocity_ned_mps, attitude_quat, angular_velocity_frd (body rates, rad/s, from `ATTITUDE_QUATERNION`), gps_fix, battery_v, battery_pct, autopilot_time_boot_ms, received_stamp}` | Reliable, depth 1. Published in each cycle in which new state arrived |
 | I7 | in / ROS 2 topic `~/flat_setpoint` | `{lease_id, p, v, a, j, s (NED, m and derivatives), yaw, yaw_rate, yaw_accel (rad and derivatives)}` | Best effort, depth 1. Forwarded per R2, R5, R6; otherwise dropped and counted by reason |
 | I8 | out / autopilot `FLAT_SETPOINT` (custom dialect, id 42600) | `target_system, target_component`, `uint32 seq` (increments per forwarded setpoint, reset at gateway start), `uint64 time_usec` (gateway monotonic send time), float `p[3] v[3] a[3] j[3] s[3]`, `yaw, yaw_rate, yaw_accel` | The autopilot stamps it on receipt, logs it (`FSP`) and uses it while it is under 200 ms old |
 | I9 | in / ROS 2 topic `~/keepalive` | `{lease_id}` | Best effort. Renews the lease (L3) when no setpoints are flowing |
@@ -653,7 +653,9 @@ R2, R4 and R5 at the unit level.
 | Telemetry log (`.tlog`) | Andrew | resolved (rev 6) | Available behind `link_log_enabled`, off for now. The DataFlash coverage in LC is always on |
 | MAVLink 2 signing on the autopilot link | Andrew | resolved (rev 2) | Not now; revisit at hardware bring-up |
 | Trajectory streamer and flight runner | Andrew | resolved (rev 2) | Plain ROS 2 nodes, to be replaced by more capable services later |
-| Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client rewrite |
+| Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | resolved (rev 7) | Autopilot time: `autopilot_time_boot_ms`, extrapolated between messages, so feedforward phasing follows the simulator if it runs slow |
+| How the flight runner and the trajectory streamer share authority | Andrew | resolved (rev 7) | The runner acquires the lease and hands its `lease_id` to the streamer, which stamps setpoints with it. A lease is a token, not a node identity, so no gateway change |
+| Research tools that need raw MAVLink (stock GUIDED-target baseline, probes) | Andrew | resolved (rev 7) | They connect through the GCS relay, which serves every recent sender. They are not lease holders; like any GCS they are never blocked |
 | `INDI_CONTROLLER_STATUS` is new firmware scope (needed by G7 and I6) | Andrew | resolved (rev 5) | Approved |
 | The gateway is the autopilot's failsafe GCS (`MAV_GCS_SYSID 245`). Losing the operator's GCS link triggers no failsafe; MAVLink joystick and RC override from the operator's GCS are ignored; the physical RC transmitter is unaffected | Andrew | resolved (rev 4) | Accepted |
 | GCS mission uploads | Andrew | resolved (rev 4) | The gateway re-lays its mission on the next route, overwriting the operator's, and reports `gcs_mission_overwrite` |
