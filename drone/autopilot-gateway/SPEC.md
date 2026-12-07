@@ -2,7 +2,7 @@
 
 Status: draft for review
 Owner: Andrew Torgesen
-Spec revision: 6; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
+Spec revision: 7; runtime pin: pending (msrs `ff4bea3` or later, cu29 `=1.0.0-rc2`, statig `=0.4.1`)
 
 ## Purpose and boundary
 
@@ -97,13 +97,13 @@ manager cannot hold the vehicle forever.
 | R6 | Setpoints are forwarded in arrival order and are never re-sent; the gateway adds no buffering beyond one control cycle | S3 | A6, A12 |
 | R7 | Link loss revokes the lease, fails the outstanding command with `link_lost`, and stops setpoint forwarding in the cycle it is detected | S2, S3 | A8 |
 | R8 | GCS-originated MAVLink reaches the autopilot unmodified in every state, including S1 (written as soon as the link exists) | always | A10 |
-| R9 | DataFlash streaming is requested only while the link is up and the logging condition (`log_mode`) holds. Received blocks are acknowledged, and written to the current file in sequence order without gaps or duplicates | S2, S3 | A11 |
+| R9 | DataFlash streaming is requested whenever the link is up and `log_mode` is not `off`. With `while_armed`, every arming session is in a file of its own. Received blocks are acknowledged, and written to the current file in sequence order without gaps or duplicates | S2, S3 | A11 |
 | R10 | After a restart the gateway grants no lease and sends no command until a client acquires a new lease. It adopts whatever the autopilot reports | startup | A13 |
 | R11 | A command is sent only if its state guard (table G) holds against fresh observed state. The gateway never sends ArduPilot's force values (`param2` 21196 or 2989) | always | A17, A18 |
 | R12 | A setpoint is forwarded only while the vehicle is armed, airborne, in GUIDED, and the autopilot reports the custom controller engaged (I14) | S3 | A19 |
 | R14 | The gateway is the only sender of heartbeats with the autopilot's GCS system id (`MAV_GCS_SYSID` = `gateway_sysid`). It sends one per `heartbeat_period` exactly when rule HB holds. The GCS relay drops any GCS frame that claims `gateway_sysid` | always | A21, A22 |
 | R15 | Once the first route is verified, the slot the jump pointer selects always holds a complete, read-back-verified route. Any failure during an upload leaves the previous slot and the pointer unchanged | after the first verified route | A23, A24 |
-| R16 | The gateway never writes the mission while the autopilot is in AUTO (a contingency route may be executing) | always | A25 |
+| R16 | The gateway never writes the mission while the autopilot is executing it: AUTO, or AUTO_RTL (the landing sequence after a `DO_LAND_START` jump). A contingency route may be flying | always | A25 |
 | R17 | A lease is preempted only by a strictly higher priority class. The `contingency_manager` lease is never preempted; it ends only by release or expiry | always | A26 |
 | R18 | Every `FLAT_SETPOINT`, mission item written over MAVLink, command and `INDI_CONTROLLER_STATUS` is recorded by the autopilot in DataFlash (table LC). With `link_log_enabled`, every frame crossing the autopilot link in either direction is also in the gateway's link log with its send or receive time, and the two records join exactly. Logging never blocks the link | always; link log when enabled | A30, A31 |
 | R13 | Bulk traffic (DataFlash blocks, GCS relay, messages no rule uses) never enters the decision cycle. Disk or GCS stalls never delay reading the autopilot link or forwarding setpoints | always | A12, A20 |
@@ -111,7 +111,8 @@ manager cannot hold the vehicle forever.
 Physical outcomes when the mission computer fails, by design:
 
 - **Gateway stops heartbeating (HB):** after `FS_GCS_TIMEOUT` (5 s) the
-  autopilot's GCS failsafe switches to AUTO and flies the landing sequence:
+  autopilot's GCS failsafe jumps to the landing sequence (ArduCopter reports
+  mode AUTO_RTL) and flies it:
   the active contingency route, ending in a landing. With no route on board
   it falls back to RTL. Heartbeating stops when the gateway dies, or when the
   vehicle is airborne and the active route is older than `route_stale`
@@ -155,10 +156,11 @@ Physical outcomes when commanding stops:
 | `route_source` | `contingency_manager_only` (default); this deployment sets `any` while the trajectory streamer publishes routes | `any`: accept routes from any `client_id`. `contingency_manager_only`: accept only the `client_id` with lease class 0 | startup config |
 | `stream_rates` | `LOCAL_POSITION_NED` 50, `ATTITUDE_QUATERNION` 50, `HEARTBEAT` 1, `SYS_STATUS` 2, `GPS_RAW_INT` 5, `EXTENDED_SYS_STATE` 2, `INDI_CONTROLLER_STATUS` 5 | Hz, requested on each connect | startup config |
 | `engage_aux_function` | 109 | ArduPilot aux function number for the custom controller | startup config |
-| `log_mode` | `while_armed` | `while_armed`, `always`, `off` | startup config |
+| `log_mode` | `while_armed` | `while_armed` (one file per arming session), `always` (one file per connection), `off`; see rule LG | startup config |
+| `log_rotate_delay` | 20000 | ms after a disarm before `while_armed` starts the next file; longer than ArduPilot's 15 s of logging after each disarm (`HAL_LOGGER_ARM_PERSIST`) | startup config |
 | `log_dir` | `/var/lib/autopilot-gateway/dataflash` | path | startup config |
 | `link_log_enabled` | false | write the `.tlog` link log. When false, the link-log writer thread is not started and nothing is queued for it | startup config |
-| `link_log_dir` | `/var/lib/autopilot-gateway/tlog` | path; one `.tlog` per arming session (rule LG's edges), plus one for disarmed time | startup config |
+| `link_log_dir` | `/var/lib/autopilot-gateway/tlog` | path; a new `.tlog` at every arming edge, so each arming session and each disarmed interval has its own file | startup config |
 | `link_log_data_blocks` | false | include `REMOTE_LOG_DATA_BLOCK` frames in the link log. Off by default: they are the DataFlash file itself | startup config |
 | `link_log_queue` | 16384 | frames between the link threads and the link-log writer | compiled in |
 | `timesync_period` | 1000 | ms between `TIMESYNC` requests used to align gateway and autopilot clocks | compiled in |
@@ -174,7 +176,7 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 
 | ID | Direction / peer | Meaning and fields | Delivery contract |
 |----|------------------|--------------------|-------------------|
-| I1 | in / autopilot (MAVLink) | Decision inputs: `HEARTBEAT` (mode, armed), `EXTENDED_SYS_STATE` (landed), `COMMAND_ACK`, `INDI_CONTROLLER_STATUS` (I14), and the state for I6: `LOCAL_POSITION_NED`, `ATTITUDE_QUATERNION`, `GPS_RAW_INT`, `SYS_STATUS`, `STATUSTEXT`. `REMOTE_LOG_DATA_BLOCK` goes to the DataFlash writer, and every message goes to the GCS relay; neither enters the decision cycle (R13) | Ordered per link. Only messages from system 1, component 1 update vehicle state |
+| I1 | in / autopilot (MAVLink) | Decision inputs: `HEARTBEAT` (mode, armed), `EXTENDED_SYS_STATE` (landed), `COMMAND_ACK`, `INDI_CONTROLLER_STATUS` (I14), and the state for I6: `LOCAL_POSITION_NED`, `ATTITUDE_QUATERNION`, `GPS_RAW_INT`, `SYS_STATUS`, `STATUSTEXT`. `REMOTE_LOG_DATA_BLOCK` goes to the DataFlash writer only (it is addressed to the gateway), and every other message goes to the GCS relay; neither enters the decision cycle (R13) | Ordered per link. Only messages from system 1, component 1 update vehicle state |
 | I2 | out / autopilot (MAVLink) | `COMMAND_LONG`: `COMPONENT_ARM_DISARM`, `DO_SET_MODE`, `NAV_TAKEOFF`, `DO_AUX_FUNCTION` (engage), `SET_MESSAGE_INTERVAL`; `FLAT_SETPOINT` (dialect, I8); `REMOTE_LOG_BLOCK_STATUS`; gateway `HEARTBEAT` | Best effort. Commands are confirmed only by `COMMAND_ACK` (R3) and never retried automatically |
 | I3 | in / ROS 2 service `~/acquire_control` | request `{client_id}`; reply `{granted, lease_id, priority, holder_client_id, reason}` | Reply in the cycle the request is drained. Granted when the link is up and either no lease exists or the requester's class outranks the holder's (L5) |
 | I4 | in / ROS 2 service `~/release_control` | request `{lease_id}`; reply `{released, reason}` | Reply in the cycle drained |
@@ -185,12 +187,12 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 | I9 | in / ROS 2 topic `~/keepalive` | `{lease_id}` | Best effort. Renews the lease (L3) when no setpoints are flowing |
 | I10 | out / ROS 2 topic `~/status_text` | autopilot `STATUSTEXT` `{severity, text}` | Reliable, depth 50, in arrival order |
 | I11 | out / ROS 2 topic `~/gateway_status` | `{state, lease_holder, pending_command, drop counts by reason, gcs_peer, gcs_tx/rx counts, log_state, log_file, log_blocks_written, log_gaps}` | Reliable, depth 1; 2 Hz and on change |
-| I12 | both / GCS (UDP) | raw MAVLink frames | Relayed byte for byte in both directions, outside the decision logic (see the implementation mapping). GCS frames that command the vehicle (`COMMAND_LONG`, `SET_MODE`, `RC_CHANNELS_OVERRIDE`) are also reported to the decision logic as observations, for status only |
+| I12 | both / GCS (UDP) | raw MAVLink frames | Relayed byte for byte in both directions, outside the decision logic (see the implementation mapping). GCS frames that command the vehicle (`COMMAND_LONG`, `COMMAND_INT`, `SET_MODE`, `RC_CHANNELS_OVERRIDE`, `MANUAL_CONTROL`, mission writes) are also reported to the decision logic as observations, for status only: at most one per kind per second, except mission writes, which are always reported |
 | I14 | in / autopilot `INDI_CONTROLLER_STATUS` (custom dialect, id 42601) | `{engaged, outer_loop_active, setpoint_age_ms, last_setpoint_seq, rotor_mode, rpm_fallback}` at 5 Hz | Observed, not commanded, controller state. It gates setpoints (R12) and is published in I6 (`custom_controller_active`). `last_setpoint_seq` echoes I8 so the gateway can measure delivery end to end |
 | I15 | in / ROS 2 topic `~/contingency_route` | `ContingencyRoute {client_id, path: nav_msgs/Path}`. `path.header.frame_id` = `local_ned` (EKF origin, NED, m). Points in flight order; the last point is the landing spot (its altitude is ignored) | Reliable, depth 1. Source check per `route_source`, then validation (RV), then upload. A newer route replaces a queued one; the one being uploaded finishes first |
-| I16 | out / ROS 2 topic `~/contingency_status` | `{active_slot, active_route_age_ms, active_points, upload_state, last_error, heartbeat: sending \| withheld(reason), autopilot_in_contingency}` | Reliable, depth 1; on change and at 2 Hz |
+| I16 | out / ROS 2 topic `~/contingency_status` | `{active_slot, active_route_age_ms, active_points, upload_state, last_error, heartbeat: sending \| withheld(reason), autopilot_in_contingency (AUTO or AUTO_RTL)}` | Reliable, depth 1; on change and at 2 Hz |
 | I17 | both / autopilot mission protocol (waypoint type only) | out: `MISSION_COUNT`, `MISSION_WRITE_PARTIAL_LIST`, `MISSION_ITEM_INT`, `MISSION_REQUEST_INT` (read-back); in: `MISSION_REQUEST_INT`, `MISSION_ITEM_INT`, `MISSION_ACK`, `GPS_GLOBAL_ORIGIN`, `MISSION_CURRENT` | Decision inputs (they enter the cycle). Every exchange has `mission_step_timeout` |
-| I13 | out / filesystem | DataFlash `.bin` files, one per streaming session, named `<UTC start>_<session>.bin` | Blocks written in sequence order (R9). A session ends on `STOP`, link loss or the autopilot's 10 s timeout |
+| I13 | out / filesystem | DataFlash `.bin` files, one per streaming session, named `<UTC start>_<session>.bin` | Blocks written in sequence order (R9). A session ends on `STOP` (link loss, a `while_armed` rotation, shutdown) or the autopilot's 10 s timeout; block 0 arriving again also starts a new file |
 
 Clock domains: decision time is the gateway's monotonic cycle time (`now_ns`
 in the recorded `Cycle`). `autopilot_time_boot_ms` is the autopilot's clock,
@@ -258,7 +260,7 @@ Command translation (T7):
 | SET_MODE | `MAV_CMD_DO_SET_MODE` | p1 = `MAV_MODE_FLAG_CUSTOM_MODE_ENABLED`, p2 = Copter custom mode (`GUIDED` 4, `LAND` 9, `LOITER` 5, `STABILIZE` 0, `ALT_HOLD` 2, `RTL` 6) |
 | TAKEOFF | `MAV_CMD_NAV_TAKEOFF` | p7 = `altitude_m` above home |
 | ENGAGE_CUSTOM / DISENGAGE_CUSTOM | `MAV_CMD_DO_AUX_FUNCTION` | p1 = `engage_aux_function`, p2 = 2 (high) / 0 (low) |
-| EXECUTE_CONTINGENCY | `MAV_CMD_DO_LAND_START` | none: the autopilot switches to AUTO and jumps to the landing sequence |
+| EXECUTE_CONTINGENCY | `MAV_CMD_DO_LAND_START` | none: the autopilot jumps to the landing sequence (mode AUTO_RTL) |
 
 State guards (table G), checked after the lease, busy and field checks.
 They are checked against the vehicle state as observed before this event in
@@ -297,19 +299,32 @@ For example, a DISARM sent in the air:
 - from the holder → `in_flight`, and nothing is sent;
 - if the gateway's landed state were wrong, ArduPilot would still refuse it.
 
-Logging rules (orthogonal to the lease; rule LG is evaluated at each cycle end):
+Logging rules (orthogonal to the lease; rule LG is evaluated at each cycle end).
+ArduPilot's MAVLink log backend sets three constraints. It fails the arming
+check (`PreArm: Logging failed`) while no client is streaming, whoever arms:
+the gateway, the RC transmitter or a GCS. It discards anything written before
+`START` arrives. And with `LOG_DISARMED 0` it writes nothing while disarmed
+except for 15 s after each disarm or failed arming attempt. So the stream is
+held open on the ground, where it costs nothing, and files are cut at disarms:
 
-- LG: `want_log = link_up ∧ (log_mode = always ∨ (log_mode = while_armed ∧ armed))`
+- LG: `want_log = link_up ∧ log_mode ≠ off`.
 - Rising edge of `want_log` → open a new session and send
   `REMOTE_LOG_BLOCK_STATUS{seqno = START, status = ACK}`.
-- Falling edge → send `STOP` and close the session once the block-handling
-  rules below have run for this cycle.
-- Block handling: acknowledge every received block. Keep blocks in a
-  reorder window of 1024 blocks, and write each one as soon as all earlier
-  ones are present. A block not received within 1 s of a later one is
-  re-requested with a `NACK` (ArduPilot also resends unacknowledged blocks).
-  Duplicates are acknowledged and discarded. Gaps still open when the session
-  closes are recorded in `log_gaps`.
+- Falling edge → send `STOP` and close the session.
+- Rotation (`while_armed` only): once the open session has carried an
+  arming, and the vehicle has then been disarmed for `log_rotate_delay`, send
+  `STOP` then `START`. ArduPilot starts a new log at block 0 with its own
+  header, so each arming session is a complete file. Re-arming within the
+  delay continues the same file.
+- Link log: a roll at every arming edge (armed ↔ disarmed while the link is
+  up).
+- Block handling: acknowledge every received block and write it at its
+  position in the file (`seqno × 200` bytes), so reordered and resent blocks
+  land in place. Unacknowledged blocks are resent by ArduPilot every 100 ms,
+  so the gateway sends no `NACK`. Duplicates are acknowledged and discarded.
+  Blocks below the highest received that have not arrived are counted in
+  `log_gaps`. While streaming is wanted and nothing has arrived for 3 s, the
+  writer re-sends `START` (ArduPilot ignores it while already streaming).
 
 ### Contingency route, mission slots and heartbeat
 
@@ -345,18 +360,22 @@ A rejected route is reported in I16 and changes nothing.
 **Conversion.** Each point is converted from local NED to WGS-84 latitude and
 longitude at the EKF origin (local tangent plane, using the WGS-84
 ellipsoid's radii at the origin latitude). Altitude is AMSL:
-`alt = origin_alt − d`, in `MAV_FRAME_GLOBAL_INT`. Points 1…n−1 become
-`NAV_WAYPOINT` (no hold time, 1 m acceptance radius). Point n becomes
-`NAV_LAND` at that latitude and longitude.
+`alt = origin_alt − d`, as `MISSION_ITEM_INT` in `MAV_FRAME_GLOBAL` (absolute
+altitude, integer latitude and longitude). Points 1…n−1 become `NAV_WAYPOINT`
+with every parameter 0: ArduCopter stores only the hold time and uses its own
+waypoint radius. Point n becomes `NAV_LAND` at that latitude and longitude,
+with `param4 = 1`, the value ArduPilot reads back for that field. Every
+written item is exactly what the autopilot will read back, so verification
+can compare them.
 
 **Upload (orthogonal region U, one upload at a time):**
 
 | ID | State | Meaning / exit |
 |----|-------|----------------|
-| U0 | NoLayout | Layout unknown: never written, link lost, or a GCS mission upload was observed. The next route is written as a full mission (`MISSION_COUNT` 3+2N): pointer → A and both slots = the route. Then the whole mission is read back → U1, active slot A |
+| U0 | NoLayout | Layout unknown: never written, the link lost during an upload, or a GCS mission upload was observed. The next route is written as a full mission (`MISSION_COUNT` 3+2N): pointer → A and both slots = the route. Then the whole mission is read back → U1, active slot A |
 | U1 | Ready(active A\|B) | Idle. A queued route starts an upload into the inactive slot → U2 |
 | U2 | WritingSlot(X) | `MISSION_WRITE_PARTIAL_LIST` for X's items. Answer the autopilot's `MISSION_REQUEST_INT`s with the items; `MISSION_ACK ACCEPTED` → U3 |
-| U3 | VerifyingSlot(X) | Read back X item by item with `MISSION_REQUEST_INT`. Every field must match the encoded item → U4 |
+| U3 | VerifyingSlot(X) | Read back X item by item with `MISSION_REQUEST_INT`. Sequence number, command and latitude and longitude must match exactly, altitude and parameters within 0.02 + 0.1 %. The frame is not compared: ArduPilot reports frame 0 for non-navigation items → U4 |
 | U4 | WritingPointer(X) | Partial write of item 2 only (`DO_JUMP` → X). `MISSION_ACK ACCEPTED` → U5 |
 | U5 | VerifyingPointer(X) | Read back item 2. A match makes X active, with its route's receipt time → U1 |
 
@@ -366,8 +385,13 @@ active slot. Nothing was pointed at the half-written slot, so nothing in use
 changed (R15). The same failure in U4–U5 leaves the pointer state unknown,
 so the gateway goes to U0. If both slots were verified before, it first
 retries a single pointer write to its last verified target. Uploads pause
-while the autopilot is in AUTO (R16) and while the link is down, and a
-queued route waits. A route arriving during an upload replaces the queued
+while the autopilot is executing the mission (AUTO or AUTO_RTL, R16) and
+while the link is down, and a queued route waits. A link loss with no upload
+in progress changes nothing: the autopilot keeps its mission. A link loss
+during an upload sends the next upload to U0, but the active route is kept:
+the half-written slot was never the jump target, and a pointer write only
+ever selects a verified slot, so whichever slot the pointer selects holds a
+verified route. A GCS mission upload clears the active route. A route arriving during an upload replaces the queued
 one; it does not abort the upload.
 
 **Heartbeat rule (HB)**, evaluated at each cycle end. The gateway sends a
@@ -416,7 +440,7 @@ The gateway sends `TIMESYNC` every `timesync_period`. ArduPilot answers it,
 so the offset between the gateway's clock and the autopilot's boot clock is
 in the link log throughout the flight.
 
-**Firmware changes** (Vikunja subtask 536), all in the ArduPilot fork:
+**Firmware changes**, all in the ArduPilot fork:
 
 - `FSP`: logged in the new `FLAT_SETPOINT` handler;
 - `ICS`: logged where `INDI_CONTROLLER_STATUS` is sent;
@@ -449,7 +473,7 @@ waits for the cycle (R13):
 | Link writer | The only writer to the autopilot link. Takes frames from the cycle first and GCS frames second, so setpoints are not delayed behind a GCS parameter download | — |
 | GCS relay | UDP socket to the GCS: forwards autopilot frames out and hands GCS frames to the link writer | — |
 | Link-log writer (only with `link_log_enabled`) | Appends every frame the link reader receives and the link writer sends to the `.tlog`, with gateway monotonic and UTC times | A full `link_log_queue` drops frames and counts them (`link_log_dropped`). The link threads never wait on it |
-| DataFlash writer | Acknowledges, reorders and writes blocks to the file | A full `log_queue` drops the newest block without acknowledging it, so ArduPilot resends it later. This shows up as a gap only if it never arrives |
+| DataFlash writer | Acknowledges blocks and writes each at its position in the file | A full `log_queue` drops the newest block without acknowledging it, so ArduPilot resends it later. This shows up as a gap only if it never arrives |
 
 The cycle decides only when logging starts and stops (rule LG). It receives
 the writer's statistics as an event once per second.
@@ -518,28 +542,28 @@ operator own those cases.
 - **Machine:** statig, states S1 / S2{S2a, S3} as above. `Supervise` and
   `Advance` are dispatched in the step-3 order as separate internal events.
 - **Tasks:**
-  - a service-owned producer `GatewayCycleIngress` that merges two channels
-    (MAVLink transport, ROS 2 transport) into one `Cycle<Inbound>` with
-    `now_ns`;
+  - `CycleIngressTask<Inbound>` (`max_batch` 64), fed by the transport's one
+    inbound queue;
   - `FsmBatchTask<GatewayMachine>`;
-  - a `BatchEgressTask` that routes each `Outbound` to its transport
-    (`Mav(frame)`, `RosReply{correlation_id, ..}`, `RosPublish(..)`,
-    `Log(Start | Stop)`).
-- **Transports:** both are new msrs crates (Vikunja subtask 537).
-  - `msrs-transport-mavlink`: owns the autopilot and GCS sockets, with the
-    threads under Ordering and time (four, plus the link-log writer when
-    enabled). Only decision inputs and
-    GCS-command observations reach the DAG as recorded events. The GCS
-    relay and the DataFlash blocks stay on transport threads, which keeps
-    about 50–100 kB/s of log data out of the copperlists.
-  - `msrs-transport-r2r`: owns the ROS 2 node, services and topics. It keeps
-    pending service requests by correlation id and answers them when the
-    gateway emits the reply.
-- **Capability gaps against the pinned msrs:**
-  - no shipped MAVLink or r2r transport;
-  - `CycleIngressTask` takes one inbound channel, so a merged producer is
-    needed;
-  - no state restoration (cold start is the specified behavior anyway).
+  - `BatchEgressTask<Outbound>`; the transport's driver thread routes each
+    effect: MAVLink frames to the link writer in decision order, log
+    control to the DataFlash writer, link-log rolls to the link-log writer,
+    replies and publications to the ROS 2 node.
+- **Transport:** one msrs `Transport` in the gateway crate, so every input
+  reaches the cycle through one queue in arrival order and the stock
+  `CycleIngressTask` suffices.
+  - MAVLink side: the autopilot link and GCS socket, with the threads under
+    Ordering and time. Only decision inputs and GCS-command observations
+    reach the DAG as recorded events. The GCS relay and the DataFlash blocks
+    stay on transport threads, which keeps about 50–100 kB/s of log data out
+    of the copperlists. The inbound queue holds 4096 events; beyond that the
+    link threads drop and count.
+  - ROS 2 side (r2r): the node, services and topics, spun every 1 ms. It
+    keeps pending service requests by request id and answers them when the
+    gateway emits the reply. A middleware failure restarts the node.
+- **Capability gaps against the pinned msrs:** no shipped MAVLink or r2r
+  transport (both live in the gateway crate); no state restoration (cold
+  start is the specified behavior anyway).
 - **What stays outside the deterministic seam:**
   - the GCS byte relay;
   - DataFlash acknowledgement and file writing;
@@ -554,7 +578,8 @@ operator own those cases.
   cu29 crash reports and copper logs. Logs go to
   `/var/lib/autopilot-gateway/copper/` with 64 MiB slabs, keeping the last 2
   GiB.
-- **Scheduling:** `rate_target_hz: 200`. The MAVLink transport thread runs
+- **Scheduling:** 200 Hz, paced by the daemon's main loop (an overrun
+  starts the next cycle at once rather than bursting). The MAVLink transport thread runs
   `RtConfig::Fifo(40)` on hardware and normal priority in SITL.
 - **Log budget:** to be measured at bring-up (template requirement). Estimate:
   about 300 B per copperlist × 200 Hz ≈ 60 kB/s ≈ 216 MB/h.
@@ -593,7 +618,7 @@ stamps carried in the event payloads.
 | A8 / R7 | S3 with ARM pending | heartbeats stop | at `link_timeout`: S1; ARM reply `link_lost`; lease revoked; setpoints dropped `link_down` | unit + SITL |
 | A9 / T5, T6 | S3 | release from holder; or silence for 500 ms | S2a with reply; or S2a at exactly 500 ms with `lease_expired` | unit |
 | A10 / R8 | any state, a GCS attached | GCS sends `COMMAND_LONG` and parameter reads | bytes reach the autopilot unmodified; replies reach the GCS; status counts the GCS command | transport + SITL |
-| A11 / R9 | SITL, `log_mode = while_armed` | arm, fly 60 s, disarm | one `.bin` file; it equals the autopilot's own SD-card log byte for byte, or the differences are listed as gaps | SITL |
+| A11 / R9 | SITL, `log_mode = while_armed` | arm, fly, land; wait 25 s; arm, fly, land | two complete `.bin` files, each with exactly one `ARMED` and one `DISARMED` event; arming is never refused for logging; the flight data equals the autopilot's own SD-card log, or the differences are listed as gaps | SITL |
 | A12 / latency | SITL, client streaming at 50 Hz | 5 min | ≤ 10 ms p99, ≤ 15 ms max from ROS receipt to MAVLink write | SITL |
 | A13 / R10 | flying in GUIDED with the custom controller engaged | gateway killed and restarted | restarts in S1 → S2a; sends no command; publishes the observed state; the autopilot keeps flying (stock target after 200 ms) | SITL |
 | A14 / end to end | SITL | the flight runner and trajectory streamer fly the trajectory battery over the gateway | trajectory and drag-rejection checks pass at parity with the DDS path | VM |
@@ -602,13 +627,13 @@ stamps carried in the event payloads.
 | A17 / R11, G2 | S3, armed, airborne | holder sends DISARM | reply `in_flight`; no MAVLink output. Same request with state 1600 ms old → `state_unknown` | unit |
 | A18 / R11, G1–G6 | S3 | every command kind × {landed, airborne} × {armed, disarmed} × {mode} | the result matches table G for every pair; no force value ever appears in an output frame | unit (exhaustive) |
 | A19 / R12, G7 | S3, airborne in GUIDED | setpoints before ENGAGE is acknowledged and reported, then after | dropped `not_engaged`, then forwarded | unit + SITL |
-| A21 / R14, HB | S3, airborne, route verified at t | no further routes | heartbeats continue through t + 9999 ms; none after t + 10 000 ms; in SITL the autopilot enters AUTO and flies the route about 5 s later, lands at the route end | unit + SITL |
+| A21 / R14, HB | S3, airborne, route verified at t | no further routes | heartbeats continue through t + 9999 ms; none after t + 10 000 ms; in SITL the autopilot enters the landing sequence (AUTO_RTL) about 5 s later, flies the route and lands at the route end | unit + SITL |
 | A22 / R14 | GCS attached | GCS sends frames with system id 245 | dropped by the relay, counted; the failsafe is not masked | transport |
 | A23 / R15 | U1 active A | the autopilot answers the slot-B write with `MISSION_ACK ERROR`, or one read-back item differs | U1 still active A; pointer untouched; a failsafe now flies A | unit + SITL |
 | A24 / R15 | U4 | pointer write times out | U0; the retry restores a verified pointer; heartbeat follows HB | unit |
-| A25 / R16 | flying the route in AUTO | new routes arrive | no mission writes; the routes queue; status shows `paused_auto` | unit |
+| A25 / R16 | flying the route in AUTO or AUTO_RTL | new routes arrive | no mission writes; the routes queue; status shows `paused_auto` | unit |
 | A26 / R17, T4p | `mission_executive` holds the lease with ARM pending | `contingency_manager` acquires, then a default client acquires | contingency granted; the old pending command → `preempted`; later requests on the old lease → `preempted`; the default client → `held` | unit |
-| A27 / G8 | SITL, airborne, route verified | contingency manager: acquire, EXECUTE_CONTINGENCY | accepted; AUTO; the vehicle flies the route and lands | SITL |
+| A27 / G8 | SITL, airborne, route verified | contingency manager: acquire, EXECUTE_CONTINGENCY | accepted; AUTO_RTL; the vehicle flies the route and lands | SITL |
 | A28 / RV | — | routes with a bad frame, 31 points, NaN, a point beyond 2 km, a low point | each rejected with its RV reason; nothing uploaded | unit |
 | A29 / RV source | `route_source = contingency_manager_only` | a valid route from `trajectory_streamer`, then the same route from `contingency_manager` | first rejected `unauthorized_source`, nothing uploaded; second uploaded. With `route_source = any`, both are uploaded | unit |
 | A31 / R18 | SITL flight over the gateway with `link_log_enabled` false | count gateway-sent setpoints, commands and mission items (gateway status counters) against the DataFlash `.bin` | every sent setpoint `seq` has one `FSP`; every command one `MAVC`; every stored item one `MISW`; no `.tlog` file exists and no link-log thread runs | SITL |
@@ -628,10 +653,12 @@ R2, R4 and R5 at the unit level.
 | Telemetry log (`.tlog`) | Andrew | resolved (rev 6) | Available behind `link_log_enabled`, off for now. The DataFlash coverage in LC is always on |
 | MAVLink 2 signing on the autopilot link | Andrew | resolved (rev 2) | Not now; revisit at hardware bring-up |
 | Trajectory streamer and flight runner | Andrew | resolved (rev 2) | Plain ROS 2 nodes, to be replaced by more capable services later |
-| Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client rewrite (subtask 540) |
+| Clock for trajectory timing: autopilot time from `vehicle_state` or ROS time | Andrew | no: client side | Decide with the client rewrite |
 | `INDI_CONTROLLER_STATUS` is new firmware scope (needed by G7 and I6) | Andrew | resolved (rev 5) | Approved |
 | The gateway is the autopilot's failsafe GCS (`MAV_GCS_SYSID 245`). Losing the operator's GCS link triggers no failsafe; MAVLink joystick and RC override from the operator's GCS are ignored; the physical RC transmitter is unaffected | Andrew | resolved (rev 4) | Accepted |
 | GCS mission uploads | Andrew | resolved (rev 4) | The gateway re-lays its mission on the next route, overwriting the operator's, and reports `gcs_mission_overwrite` |
 | Who may publish contingency routes | Andrew | resolved (rev 4) | Config `route_source`: `any`, or the reserved contingency id only (default) |
 | Reserved ids are self-declared by clients | Andrew | no: SITL; yes: hardware | Authenticate at hardware bring-up (SROS2 or configured node names) |
 | TAKEOFF requires a fresh verified route (G3) | Andrew | resolved (rev 4) | Accepted |
+| DataFlash stream lifetime | Andrew | resolved (rev 7) | Open whenever the link is up; `while_armed` cuts one file per arming session (rule LG). Found in SITL: ArduPilot's MAVLink log backend fails the arming check unless it is streaming |
+| Route item encoding | Andrew | resolved (rev 7) | Items are written as ArduPilot reads them back (waypoint parameters 0, `NAV_LAND` `param4` 1); found in SITL |
