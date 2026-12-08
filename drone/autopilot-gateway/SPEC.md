@@ -162,6 +162,8 @@ Physical outcomes when commanding stops:
 | `link_log_enabled` | false | write the `.tlog` link log. When false, the link-log writer thread is not started and nothing is queued for it | startup config |
 | `link_log_dir` | `/var/lib/autopilot-gateway/tlog` | path; a new `.tlog` at every arming edge, so each arming session and each disarmed interval has its own file | startup config |
 | `link_log_data_blocks` | false | include `REMOTE_LOG_DATA_BLOCK` frames in the link log. Off by default: they are the DataFlash file itself | startup config |
+| `session_dir` | `/var/lib/autopilot-gateway/sessions` | path for I19 | startup config |
+| `copper_log_keep_bytes` | 2 GiB | decision logs are one per run (`copper/<UTC start>.copper`); the oldest runs are deleted at startup beyond this | startup config |
 | `link_log_queue` | 16384 | frames between the link threads and the link-log writer | compiled in |
 | `timesync_period` | 1000 | ms between `TIMESYNC` requests used to align gateway and autopilot clocks | compiled in |
 | `autopilot_endpoint` | `tcp:127.0.0.1:5760` (SITL), serial device and baud on hardware | — | startup config |
@@ -193,6 +195,8 @@ live in a new interface package, `autopilot_gateway_interfaces`.
 | I16 | out / ROS 2 topic `~/contingency_status` | `{active_slot, active_route_age_ms, active_points, upload_state, last_error, heartbeat: sending \| withheld(reason), autopilot_in_contingency (AUTO or AUTO_RTL)}` | Reliable, depth 1; on change and at 2 Hz |
 | I17 | both / autopilot mission protocol (waypoint type only) | out: `MISSION_COUNT`, `MISSION_WRITE_PARTIAL_LIST`, `MISSION_ITEM_INT`, `MISSION_REQUEST_INT` (read-back); in: `MISSION_REQUEST_INT`, `MISSION_ITEM_INT`, `MISSION_ACK`, `GPS_GLOBAL_ORIGIN`, `MISSION_CURRENT` | Decision inputs (they enter the cycle). Every exchange has `mission_step_timeout` |
 | I13 | out / filesystem | DataFlash `.bin` files, one per streaming session, named `<UTC start>_<session>.bin` | Blocks written in sequence order (R9). A session ends on `STOP` (link loss, a `while_armed` rotation, shutdown) or the autopilot's 10 s timeout; block 0 arriving again also starts a new file |
+| I18 | out / ROS 2 topics `~/pose` (`geometry_msgs/PoseStamped`) and `/tf` (`tf2_msgs/TFMessage`, `map → base_link`) | The vehicle's pose in ROS conventions (REP 103): `map` is ENU at the EKF origin, `base_link` is the FLU body. Converted from I6's NED position and FRD attitude | Published with each I6 while the link is up. Presentation only: decisions never read it |
+| I19 | out / filesystem `sessions/<UTC arming>.json` | Flight-session record `{id, armed_utc, disarmed_utc, closed_by}`: opened at the arming edge, closed at the disarm edge (a link loss counts as a disarm) or at shutdown | Written atomically. Log collection uses these windows to select every service's files for one flight |
 
 Clock domains: decision time is the gateway's monotonic cycle time (`now_ns`
 in the recorded `Cycle`). `autopilot_time_boot_ms` is the autopilot's clock,
@@ -660,6 +664,8 @@ R2, R4 and R5 at the unit level.
 | The gateway is the autopilot's failsafe GCS (`MAV_GCS_SYSID 245`). Losing the operator's GCS link triggers no failsafe; MAVLink joystick and RC override from the operator's GCS are ignored; the physical RC transmitter is unaffected | Andrew | resolved (rev 4) | Accepted |
 | GCS mission uploads | Andrew | resolved (rev 4) | The gateway re-lays its mission on the next route, overwriting the operator's, and reports `gcs_mission_overwrite` |
 | Who may publish contingency routes | Andrew | resolved (rev 4) | Config `route_source`: `any`, or the reserved contingency id only (default) |
+| Standard pose and TF output | Andrew | resolved (rev 7) | The gateway publishes them (I18): it owns the vehicle state, and generic tools (Foxglove, rosbag consumers) need standard types. Client-specific visualisation stays with the clients |
+| Flight session as the unit of log retrieval | Andrew | resolved (rev 7) | The gateway records arming sessions (I19); a drone-side index and a pull tool select each service's files by session |
 | Reserved ids are self-declared by clients | Andrew | no: SITL; yes: hardware | Authenticate at hardware bring-up (SROS2 or configured node names) |
 | TAKEOFF requires a fresh verified route (G3) | Andrew | resolved (rev 4) | Accepted |
 | DataFlash stream lifetime | Andrew | resolved (rev 7) | Open whenever the link is up; `while_armed` cuts one file per arming session (rule LG). Found in SITL: ArduPilot's MAVLink log backend fails the arming check unless it is streaming |
