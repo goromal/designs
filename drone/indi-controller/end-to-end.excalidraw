@@ -298,7 +298,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-traj-agent",
+     "id": "a-traj-gateway",
      "type": "arrow"
     },
     {
@@ -353,8 +353,8 @@
    "type": "text",
    "x": 52,
    "y": 174.75,
-   "width": 334.8,
-   "height": 135.0,
+   "width": 379.44,
+   "height": 120.0,
    "angle": 0,
    "strokeColor": "#0f172a",
    "backgroundColor": "transparent",
@@ -376,8 +376,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "reference: circle or figure-eight with 3 s\n  smooth start and stop ramps\norigin latched when the runner marks the\n  case ready (vehicle position at engagement)\nsamples flat outputs, NED:\n  p, v, a, j, s, ψ, ψ̇, ψ̈\npublishes ardupilot_msgs/FlatSetpoint\n  on /ap/flat_setpoint at 50 Hz,\n  timed by /ap/clock",
-   "originalText": "reference: circle or figure-eight with 3 s\n  smooth start and stop ramps\norigin latched when the runner marks the\n  case ready (vehicle position at engagement)\nsamples flat outputs, NED:\n  p, v, a, j, s, ψ, ψ̇, ψ̈\npublishes ardupilot_msgs/FlatSetpoint\n  on /ap/flat_setpoint at 50 Hz,\n  timed by /ap/clock",
+   "text": "reference: circle or figure-eight with 3 s\n  smooth start and stop ramps\norigin latched when the runner marks the\n  case ready (vehicle position at engagement)\nsamples flat outputs, NED: p, v, a, j, s, ψ, ψ̇, ψ̈\npublishes them at 50 Hz under the runner's\n  lease, timed by the autopilot clock\ncontingency route home every 5 s",
+   "originalText": "reference: circle or figure-eight with 3 s\n  smooth start and stop ramps\norigin latched when the runner marks the\n  case ready (vehicle position at engagement)\nsamples flat outputs, NED: p, v, a, j, s, ψ, ψ̇, ψ̈\npublishes them at 50 Hz under the runner's\n  lease, timed by the autopilot clock\ncontingency route home every 5 s",
    "fontSize": 12,
    "fontFamily": 3,
    "textAlign": "left",
@@ -387,12 +387,12 @@
    "autoResize": true
   },
   {
-   "id": "agent",
+   "id": "gateway",
    "type": "rectangle",
    "x": 40,
-   "y": 470,
+   "y": 450,
    "width": 500,
-   "height": 110,
+   "height": 200,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "#dbeafe",
@@ -402,7 +402,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-agent"
+    "g-gateway"
    ],
    "frameId": null,
    "roundness": {
@@ -414,11 +414,19 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-traj-agent",
+     "id": "a-traj-gateway",
      "type": "arrow"
     },
     {
-     "id": "a-agent-dds",
+     "id": "a-gateway-link",
+     "type": "arrow"
+    },
+    {
+     "id": "a-runner-gateway",
+     "type": "arrow"
+    },
+    {
+     "id": "a-gcs-gateway",
      "type": "arrow"
     }
    ],
@@ -427,11 +435,11 @@
    "locked": false
   },
   {
-   "id": "agent-title",
+   "id": "gateway-title",
    "type": "text",
    "x": 52,
-   "y": 480,
-   "width": 204.00000000000003,
+   "y": 460,
+   "width": 408.00000000000006,
    "height": 18.75,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -442,7 +450,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-agent"
+    "g-gateway"
    ],
    "frameId": null,
    "roundness": null,
@@ -454,8 +462,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "Micro XRCE-DDS agent",
-   "originalText": "Micro XRCE-DDS agent",
+   "text": "Autopilot gateway (msrs service, 200 Hz)",
+   "originalText": "Autopilot gateway (msrs service, 200 Hz)",
    "fontSize": 15,
    "fontFamily": 2,
    "textAlign": "left",
@@ -465,12 +473,12 @@
    "autoResize": true
   },
   {
-   "id": "agent-body",
+   "id": "gateway-body",
    "type": "text",
    "x": 52,
-   "y": 504.75,
-   "width": 305.04,
-   "height": 45.0,
+   "y": 484.75,
+   "width": 319.92,
+   "height": 90.0,
    "angle": 0,
    "strokeColor": "#0f172a",
    "backgroundColor": "transparent",
@@ -480,7 +488,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-agent"
+    "g-gateway"
    ],
    "frameId": null,
    "roundness": null,
@@ -492,8 +500,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "UDP 2019 ⇄ ArduPilot AP_DDS client\nbridges /ap/* topics into the ROS 2 graph\n(DDS domain 0)",
-   "originalText": "UDP 2019 ⇄ ArduPilot AP_DDS client\nbridges /ap/* topics into the ROS 2 graph\n(DDS domain 0)",
+   "text": "the only MAVLink link to the autopilot\ncommand lease, guarded commands\nflat setpoint → FLAT_SETPOINT (≤ 100 Hz)\nroute → mission slot (written, read back)\nfailsafe heartbeat while the route is fresh\nDataFlash over MAVLink; UDP relay for GCS",
+   "originalText": "the only MAVLink link to the autopilot\ncommand lease, guarded commands\nflat setpoint → FLAT_SETPOINT (≤ 100 Hz)\nroute → mission slot (written, read back)\nfailsafe heartbeat while the route is fresh\nDataFlash over MAVLink; UDP relay for GCS",
    "fontSize": 12,
    "fontFamily": 3,
    "textAlign": "left",
@@ -506,9 +514,9 @@
    "id": "runner",
    "type": "rectangle",
    "x": 40,
-   "y": 660,
+   "y": 710,
    "width": 500,
-   "height": 230,
+   "height": 220,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "#dbeafe",
@@ -534,7 +542,7 @@
      "type": "arrow"
     },
     {
-     "id": "a-runner-router",
+     "id": "a-runner-gateway",
      "type": "arrow"
     }
    ],
@@ -546,8 +554,8 @@
    "id": "runner-title",
    "type": "text",
    "x": 52,
-   "y": 670,
-   "width": 255.00000000000003,
+   "y": 720,
+   "width": 377.40000000000003,
    "height": 18.75,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -570,8 +578,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "Flight runner (pymavlink)",
-   "originalText": "Flight runner (pymavlink)",
+   "text": "Flight runner (rclpy, gateway client)",
+   "originalText": "Flight runner (rclpy, gateway client)",
    "fontSize": 15,
    "fontFamily": 2,
    "textAlign": "left",
@@ -584,8 +592,8 @@
    "id": "runner-body",
    "type": "text",
    "x": 52,
-   "y": 694.75,
-   "width": 312.48,
+   "y": 744.75,
+   "width": 319.92,
    "height": 105.0,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -608,8 +616,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "GUIDED takeoff to 10 m, then hold\nsettled-handover check before engaging:\n  roll/pitch rate < 1 rad/s for 2 s\nengage custom controller:\n  RC9 low → high (aux function 109)\nper case: write ready file {case, origin},\n  hold for the case, check position bounds",
-   "originalText": "GUIDED takeoff to 10 m, then hold\nsettled-handover check before engaging:\n  roll/pitch rate < 1 rad/s for 2 s\nengage custom controller:\n  RC9 low → high (aux function 109)\nper case: write ready file {case, origin},\n  hold for the case, check position bounds",
+   "text": "takes the lease; GUIDED takeoff to 10 m\nsettled-handover check before engaging:\n  roll/pitch rate < 1 rad/s for 2 s\nengage custom controller (aux function 109)\nper case: write ready file\n  {case, origin, lease_id},\n  hold for the case, check position bounds",
+   "originalText": "takes the lease; GUIDED takeoff to 10 m\nsettled-handover check before engaging:\n  roll/pitch rate < 1 rad/s for 2 s\nengage custom controller (aux function 109)\nper case: write ready file\n  {case, origin, lease_id},\n  hold for the case, check position bounds",
    "fontSize": 12,
    "fontFamily": 3,
    "textAlign": "left",
@@ -619,10 +627,10 @@
    "autoResize": true
   },
   {
-   "id": "router",
+   "id": "gcs",
    "type": "rectangle",
    "x": 40,
-   "y": 980,
+   "y": 990,
    "width": 500,
    "height": 110,
    "angle": 0,
@@ -634,7 +642,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-router"
+    "g-gcs"
    ],
    "frameId": null,
    "roundness": {
@@ -646,11 +654,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-runner-router",
-     "type": "arrow"
-    },
-    {
-     "id": "a-router-guided",
+     "id": "a-gcs-gateway",
      "type": "arrow"
     }
    ],
@@ -659,11 +663,11 @@
    "locked": false
   },
   {
-   "id": "router-title",
+   "id": "gcs-title",
    "type": "text",
    "x": 52,
-   "y": 990,
-   "width": 142.8,
+   "y": 1000,
+   "width": 346.8,
    "height": 18.75,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -674,7 +678,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-router"
+    "g-gcs"
    ],
    "frameId": null,
    "roundness": null,
@@ -686,8 +690,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "mavlink-router",
-   "originalText": "mavlink-router",
+   "text": "Ground station / raw-MAVLink tools",
+   "originalText": "Ground station / raw-MAVLink tools",
    "fontSize": 15,
    "fontFamily": 2,
    "textAlign": "left",
@@ -697,11 +701,11 @@
    "autoResize": true
   },
   {
-   "id": "router-body",
+   "id": "gcs-body",
    "type": "text",
    "x": 52,
-   "y": 1014.75,
-   "width": 305.04,
+   "y": 1024.75,
+   "width": 260.4,
    "height": 30.0,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -712,7 +716,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-router"
+    "g-gcs"
    ],
    "frameId": null,
    "roundness": null,
@@ -724,8 +728,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "clients on TCP 5790 ⇄ SITL TCP 5760\n(hardware: flight-controller serial port)",
-   "originalText": "clients on TCP 5790 ⇄ SITL TCP 5760\n(hardware: flight-controller serial port)",
+   "text": "UDP 14550 relay through the gateway\n(never blocked; no command lease)",
+   "originalText": "UDP 14550 relay through the gateway\n(never blocked; no command lease)",
    "fontSize": 12,
    "fontFamily": 3,
    "textAlign": "left",
@@ -842,7 +846,7 @@
    "autoResize": true
   },
   {
-   "id": "dds",
+   "id": "link",
    "type": "rectangle",
    "x": 610,
    "y": 140,
@@ -857,7 +861,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-dds"
+    "g-link"
    ],
    "frameId": null,
    "roundness": {
@@ -869,11 +873,15 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-agent-dds",
+     "id": "a-gateway-link",
      "type": "arrow"
     },
     {
-     "id": "a-dds-outer",
+     "id": "a-link-guided",
+     "type": "arrow"
+    },
+    {
+     "id": "a-link-outer",
      "type": "arrow"
     }
    ],
@@ -882,11 +890,11 @@
    "locked": false
   },
   {
-   "id": "dds-title",
+   "id": "link-title",
    "type": "text",
    "x": 622,
    "y": 150,
-   "width": 132.60000000000002,
+   "width": 265.20000000000005,
    "height": 18.75,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -897,7 +905,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-dds"
+    "g-link"
    ],
    "frameId": null,
    "roundness": null,
@@ -909,8 +917,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "AP_DDS client",
-   "originalText": "AP_DDS client",
+   "text": "GCS_MAVLink · gateway link",
+   "originalText": "GCS_MAVLink · gateway link",
    "fontSize": 15,
    "fontFamily": 2,
    "textAlign": "left",
@@ -920,11 +928,11 @@
    "autoResize": true
   },
   {
-   "id": "dds-body",
+   "id": "link-body",
    "type": "text",
    "x": 622,
    "y": 174.75,
-   "width": 215.76,
+   "width": 245.52,
    "height": 75.0,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -935,7 +943,7 @@
    "roughness": 0,
    "opacity": 100,
    "groupIds": [
-    "g-dds"
+    "g-link"
    ],
    "frameId": null,
    "roundness": null,
@@ -947,8 +955,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "in:  rt/ap/flat_setpoint\n     → latest FlatSetpoint\n       + arrival time\nout: rt/ap/clock, rt/ap/pose,\n     … (ROS 2 /ap/*)",
-   "originalText": "in:  rt/ap/flat_setpoint\n     → latest FlatSetpoint\n       + arrival time\nout: rt/ap/clock, rt/ap/pose,\n     … (ROS 2 /ap/*)",
+   "text": "in:  FLAT_SETPOINT → setpoint\n       store + arrival time\n     commands, mission, heartbeat\nout: INDI_CONTROLLER_STATUS,\n     telemetry, DataFlash blocks",
+   "originalText": "in:  FLAT_SETPOINT → setpoint\n       store + arrival time\n     commands, mission, heartbeat\nout: INDI_CONTROLLER_STATUS,\n     telemetry, DataFlash blocks",
    "fontSize": 12,
    "fontFamily": 3,
    "textAlign": "left",
@@ -985,7 +993,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-router-guided",
+     "id": "a-link-guided",
      "type": "arrow"
     },
     {
@@ -1398,7 +1406,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-dds-outer",
+     "id": "a-link-outer",
      "type": "arrow"
     },
     {
@@ -2332,7 +2340,7 @@
    "x": 610,
    "y": 1170,
    "width": 330,
-   "height": 250,
+   "height": 255,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "#ffffff",
@@ -2362,7 +2370,7 @@
    "type": "text",
    "x": 622,
    "y": 1180,
-   "width": 142.8,
+   "width": 408.00000000000006,
    "height": 18.75,
    "angle": 0,
    "strokeColor": "#0f172a",
@@ -2385,8 +2393,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "DataFlash logs",
-   "originalText": "DataFlash logs",
+   "text": "DataFlash logs (streamed to the gateway)",
+   "originalText": "DataFlash logs (streamed to the gateway)",
    "fontSize": 15,
    "fontFamily": 2,
    "textAlign": "left",
@@ -2401,7 +2409,7 @@
    "x": 622,
    "y": 1204.75,
    "width": 230.64,
-   "height": 120.0,
+   "height": 165.0,
    "angle": 0,
    "strokeColor": "#0f172a",
    "backgroundColor": "transparent",
@@ -2423,8 +2431,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "INDI  ν, ω̇_f, u state, Δu, sat\nINDU  stock vs custom output,\n      ω, ω_des\nINDC  Ω, Ω̇ per motor\nINDB  outer-loop reference,\n      position, fallback\nINDR  rotor commands, speed-\n      loop demand, sat level",
-   "originalText": "INDI  ν, ω̇_f, u state, Δu, sat\nINDU  stock vs custom output,\n      ω, ω_des\nINDC  Ω, Ω̇ per motor\nINDB  outer-loop reference,\n      position, fallback\nINDR  rotor commands, speed-\n      loop demand, sat level",
+   "text": "INDI  ν, ω̇_f, u state, Δu, sat\nINDU  stock vs custom output,\n      ω, ω_des\nINDC  Ω, Ω̇ per motor\nINDB  outer-loop reference,\n      position, fallback\nINDR  rotor commands, speed-\n      loop demand, sat level\nFSP   received flat setpoints\nICS   controller status sent\nMISW  mission items written",
+   "originalText": "INDI  ν, ω̇_f, u state, Δu, sat\nINDU  stock vs custom output,\n      ω, ω_des\nINDC  Ω, Ω̇ per motor\nINDB  outer-loop reference,\n      position, fallback\nINDR  rotor commands, speed-\n      loop demand, sat level\nFSP   received flat setpoints\nICS   controller status sent\nMISW  mission items written",
    "fontSize": 12,
    "fontFamily": 3,
    "textAlign": "left",
@@ -2666,12 +2674,12 @@
    "autoResize": true
   },
   {
-   "id": "a-traj-agent",
+   "id": "a-traj-gateway",
    "type": "arrow",
    "x": 290,
    "y": 390,
    "width": 0,
-   "height": 80,
+   "height": 60,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "transparent",
@@ -2689,7 +2697,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-traj-agent-label",
+     "id": "a-traj-gateway-label",
      "type": "text"
     }
    ],
@@ -2703,7 +2711,7 @@
     ],
     [
      0,
-     80
+     60
     ]
    ],
    "lastCommittedPoint": null,
@@ -2716,17 +2724,17 @@
     "gap": 4
    },
    "endBinding": {
-    "elementId": "agent",
+    "elementId": "gateway",
     "focus": 0,
     "gap": 4
    }
   },
   {
-   "id": "a-traj-agent-label",
+   "id": "a-traj-gateway-label",
    "type": "text",
-   "x": 175.76,
-   "y": 422.5,
-   "width": 228.48000000000002,
+   "x": 147.2,
+   "y": 412.5,
+   "width": 285.6,
    "height": 15.0,
    "angle": 0,
    "strokeColor": "#475569",
@@ -2747,23 +2755,23 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "FlatSetpoint ↓   /ap/clock ↑",
-   "originalText": "FlatSetpoint ↓   /ap/clock ↑",
+   "text": "ROS 2: setpoints, route ↓   state ↑",
+   "originalText": "ROS 2: setpoints, route ↓   state ↑",
    "fontSize": 12,
    "fontFamily": 2,
    "textAlign": "center",
    "verticalAlign": "middle",
-   "containerId": "a-traj-agent",
+   "containerId": "a-traj-gateway",
    "lineHeight": 1.25,
    "autoResize": true
   },
   {
-   "id": "a-agent-dds",
+   "id": "a-gateway-link",
    "type": "arrow",
    "x": 540,
-   "y": 525,
+   "y": 500,
    "width": 70,
-   "height": 290,
+   "height": 265,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "transparent",
@@ -2781,7 +2789,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-agent-dds-label",
+     "id": "a-gateway-link-label",
      "type": "text"
     }
    ],
@@ -2794,16 +2802,16 @@
      0
     ],
     [
-     28,
+     35,
      0
     ],
     [
-     28,
-     -290
+     35,
+     -265
     ],
     [
      70,
-     -290
+     -265
     ]
    ],
    "lastCommittedPoint": null,
@@ -2811,22 +2819,22 @@
    "endArrowhead": "arrow",
    "elbowed": false,
    "startBinding": {
-    "elementId": "agent",
+    "elementId": "gateway",
     "focus": 0,
     "gap": 4
    },
    "endBinding": {
-    "elementId": "dds",
+    "elementId": "link",
     "focus": 0,
     "gap": 4
    }
   },
   {
-   "id": "a-agent-dds-label",
+   "id": "a-gateway-link-label",
    "type": "text",
-   "x": 535.36,
+   "x": 534.2,
    "y": 365.0,
-   "width": 65.28,
+   "width": 81.60000000000001,
    "height": 30.0,
    "angle": 0,
    "strokeColor": "#475569",
@@ -2847,13 +2855,13 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "XRCE-DDS\nUDP 2019",
-   "originalText": "XRCE-DDS\nUDP 2019",
+   "text": "MAVLink\n(one link)",
+   "originalText": "MAVLink\n(one link)",
    "fontSize": 12,
    "fontFamily": 2,
    "textAlign": "center",
    "verticalAlign": "middle",
-   "containerId": "a-agent-dds",
+   "containerId": "a-gateway-link",
    "lineHeight": 1.25,
    "autoResize": true
   },
@@ -2861,9 +2869,9 @@
    "id": "a-runner-traj",
    "type": "arrow",
    "x": 40,
-   "y": 700,
+   "y": 750,
    "width": 10,
-   "height": 435,
+   "height": 485,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "transparent",
@@ -2899,11 +2907,11 @@
     ],
     [
      -10,
-     -435
+     -485
     ],
     [
      0,
-     -435
+     -485
     ]
    ],
    "lastCommittedPoint": null,
@@ -2924,10 +2932,10 @@
   {
    "id": "a-runner-traj-label",
    "type": "text",
-   "x": -27.120000000000005,
-   "y": 595.0,
+   "x": 22.879999999999995,
+   "y": 397.5,
    "width": 114.24000000000001,
-   "height": 30.0,
+   "height": 45.0,
    "angle": 0,
    "strokeColor": "#475569",
    "backgroundColor": "transparent",
@@ -2947,8 +2955,8 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "ready file\n{case, origin}",
-   "originalText": "ready file\n{case, origin}",
+   "text": "ready file\n{case, origin,\nlease_id}",
+   "originalText": "ready file\n{case, origin,\nlease_id}",
    "fontSize": 12,
    "fontFamily": 2,
    "textAlign": "center",
@@ -2958,12 +2966,12 @@
    "autoResize": true
   },
   {
-   "id": "a-runner-router",
+   "id": "a-runner-gateway",
    "type": "arrow",
    "x": 290,
-   "y": 890,
+   "y": 710,
    "width": 0,
-   "height": 90,
+   "height": 60,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "transparent",
@@ -2981,7 +2989,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-runner-router-label",
+     "id": "a-runner-gateway-label",
      "type": "text"
     }
    ],
@@ -2995,7 +3003,7 @@
     ],
     [
      0,
-     90
+     -60
     ]
    ],
    "lastCommittedPoint": null,
@@ -3008,17 +3016,17 @@
     "gap": 4
    },
    "endBinding": {
-    "elementId": "router",
+    "elementId": "gateway",
     "focus": 0,
     "gap": 4
    }
   },
   {
-   "id": "a-runner-router-label",
+   "id": "a-runner-gateway-label",
    "type": "text",
-   "x": 261.44,
-   "y": 927.5,
-   "width": 57.120000000000005,
+   "x": 77.83999999999997,
+   "y": 672.5,
+   "width": 424.32000000000005,
    "height": 15.0,
    "angle": 0,
    "strokeColor": "#475569",
@@ -3039,23 +3047,23 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "MAVLink",
-   "originalText": "MAVLink",
+   "text": "ROS 2: lease, mode, arm, takeoff, engage ↓   state ↑",
+   "originalText": "ROS 2: lease, mode, arm, takeoff, engage ↓   state ↑",
    "fontSize": 12,
    "fontFamily": 2,
    "textAlign": "center",
    "verticalAlign": "middle",
-   "containerId": "a-runner-router",
+   "containerId": "a-runner-gateway",
    "lineHeight": 1.25,
    "autoResize": true
   },
   {
-   "id": "a-router-guided",
+   "id": "a-gcs-gateway",
    "type": "arrow",
    "x": 540,
-   "y": 1035,
-   "width": 70,
-   "height": 475,
+   "y": 1045,
+   "width": 20,
+   "height": 445,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "transparent",
@@ -3073,7 +3081,7 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-router-guided-label",
+     "id": "a-gcs-gateway-label",
      "type": "text"
     }
    ],
@@ -3086,16 +3094,16 @@
      0
     ],
     [
-     35,
+     20,
      0
     ],
     [
-     35,
-     -475
+     20,
+     -445
     ],
     [
-     70,
-     -475
+     0,
+     -445
     ]
    ],
    "lastCommittedPoint": null,
@@ -3103,23 +3111,23 @@
    "endArrowhead": "arrow",
    "elbowed": false,
    "startBinding": {
-    "elementId": "router",
+    "elementId": "gcs",
     "focus": 0,
     "gap": 4
    },
    "endBinding": {
-    "elementId": "guided",
+    "elementId": "gateway",
     "focus": 0,
     "gap": 4
    }
   },
   {
-   "id": "a-router-guided-label",
+   "id": "a-gcs-gateway-label",
    "type": "text",
-   "x": 530.12,
-   "y": 827.5,
-   "width": 89.76,
-   "height": 75.0,
+   "x": 539.6,
+   "y": 945.0,
+   "width": 40.800000000000004,
+   "height": 30.0,
    "angle": 0,
    "strokeColor": "#475569",
    "backgroundColor": "transparent",
@@ -3139,23 +3147,23 @@
    "updated": 1,
    "link": null,
    "locked": false,
-   "text": "MAVLink:\nmode, arm,\ntakeoff,\nRC9 engage,\ntelemetry",
-   "originalText": "MAVLink:\nmode, arm,\ntakeoff,\nRC9 engage,\ntelemetry",
+   "text": "UDP\n14550",
+   "originalText": "UDP\n14550",
    "fontSize": 12,
    "fontFamily": 2,
    "textAlign": "center",
    "verticalAlign": "middle",
-   "containerId": "a-router-guided",
+   "containerId": "a-gcs-gateway",
    "lineHeight": 1.25,
    "autoResize": true
   },
   {
-   "id": "a-dds-outer",
+   "id": "a-link-guided",
    "type": "arrow",
-   "x": 940,
-   "y": 235,
-   "width": 50,
-   "height": 0,
+   "x": 775,
+   "y": 330,
+   "width": 0,
+   "height": 70,
    "angle": 0,
    "strokeColor": "#334155",
    "backgroundColor": "transparent",
@@ -3173,7 +3181,99 @@
    "isDeleted": false,
    "boundElements": [
     {
-     "id": "a-dds-outer-label",
+     "id": "a-link-guided-label",
+     "type": "text"
+    }
+   ],
+   "updated": 1,
+   "link": null,
+   "locked": false,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     70
+    ]
+   ],
+   "lastCommittedPoint": null,
+   "startArrowhead": null,
+   "endArrowhead": "arrow",
+   "elbowed": false,
+   "startBinding": {
+    "elementId": "link",
+    "focus": 0,
+    "gap": 4
+   },
+   "endBinding": {
+    "elementId": "guided",
+    "focus": 0,
+    "gap": 4
+   }
+  },
+  {
+   "id": "a-link-guided-label",
+   "type": "text",
+   "x": 782.48,
+   "y": 350.0,
+   "width": 155.04000000000002,
+   "height": 30.0,
+   "angle": 0,
+   "strokeColor": "#475569",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 1.5,
+   "strokeStyle": "solid",
+   "roughness": 0,
+   "opacity": 100,
+   "groupIds": [],
+   "frameId": null,
+   "roundness": null,
+   "seed": 251461309,
+   "version": 1,
+   "versionNonce": 1060197638,
+   "isDeleted": false,
+   "boundElements": [],
+   "updated": 1,
+   "link": null,
+   "locked": false,
+   "text": "mode, arm, takeoff,\nengage, mission",
+   "originalText": "mode, arm, takeoff,\nengage, mission",
+   "fontSize": 12,
+   "fontFamily": 2,
+   "textAlign": "center",
+   "verticalAlign": "middle",
+   "containerId": "a-link-guided",
+   "lineHeight": 1.25,
+   "autoResize": true
+  },
+  {
+   "id": "a-link-outer",
+   "type": "arrow",
+   "x": 940,
+   "y": 235,
+   "width": 50,
+   "height": 0,
+   "angle": 0,
+   "strokeColor": "#334155",
+   "backgroundColor": "transparent",
+   "fillStyle": "solid",
+   "strokeWidth": 1.5,
+   "strokeStyle": "solid",
+   "roughness": 0,
+   "opacity": 100,
+   "groupIds": [],
+   "frameId": null,
+   "roundness": null,
+   "seed": 126603649,
+   "version": 1,
+   "versionNonce": 468597630,
+   "isDeleted": false,
+   "boundElements": [
+    {
+     "id": "a-link-outer-label",
      "type": "text"
     }
    ],
@@ -3195,7 +3295,7 @@
    "endArrowhead": "arrow",
    "elbowed": false,
    "startBinding": {
-    "elementId": "dds",
+    "elementId": "link",
     "focus": 0,
     "gap": 4
    },
@@ -3206,7 +3306,7 @@
    }
   },
   {
-   "id": "a-dds-outer-label",
+   "id": "a-link-outer-label",
    "type": "text",
    "x": 932.36,
    "y": 207.5,
@@ -3223,9 +3323,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 251461309,
+   "seed": 1649767777,
    "version": 1,
-   "versionNonce": 1060197638,
+   "versionNonce": 617255373,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3237,7 +3337,7 @@
    "fontFamily": 2,
    "textAlign": "center",
    "verticalAlign": "middle",
-   "containerId": "a-dds-outer",
+   "containerId": "a-link-outer",
    "lineHeight": 1.25,
    "autoResize": true
   },
@@ -3259,9 +3359,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 126603649,
+   "seed": 277756008,
    "version": 1,
-   "versionNonce": 468597630,
+   "versionNonce": 1585623284,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3310,9 +3410,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1649767777,
+   "seed": 531748802,
    "version": 1,
-   "versionNonce": 617255373,
+   "versionNonce": 854478761,
    "isDeleted": false,
    "boundElements": [
     {
@@ -3374,9 +3474,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 277756008,
+   "seed": 839558095,
    "version": 1,
-   "versionNonce": 1585623284,
+   "versionNonce": 1968847850,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3410,9 +3510,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 531748802,
+   "seed": 1871364441,
    "version": 1,
-   "versionNonce": 854478761,
+   "versionNonce": 1066240031,
    "isDeleted": false,
    "boundElements": [
     {
@@ -3466,9 +3566,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 839558095,
+   "seed": 173047028,
    "version": 1,
-   "versionNonce": 1968847850,
+   "versionNonce": 357268878,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3502,9 +3602,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1871364441,
+   "seed": 964622594,
    "version": 1,
-   "versionNonce": 1066240031,
+   "versionNonce": 862524476,
    "isDeleted": false,
    "boundElements": [
     {
@@ -3558,9 +3658,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 173047028,
+   "seed": 1179913225,
    "version": 1,
-   "versionNonce": 357268878,
+   "versionNonce": 596654992,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3594,9 +3694,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 964622594,
+   "seed": 1897052333,
    "version": 1,
-   "versionNonce": 862524476,
+   "versionNonce": 294046656,
    "isDeleted": false,
    "boundElements": [
     {
@@ -3650,9 +3750,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1179913225,
+   "seed": 1759390061,
    "version": 1,
-   "versionNonce": 596654992,
+   "versionNonce": 924538201,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3686,9 +3786,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1897052333,
+   "seed": 1855392517,
    "version": 1,
-   "versionNonce": 294046656,
+   "versionNonce": 1181587504,
    "isDeleted": false,
    "boundElements": [
     {
@@ -3742,9 +3842,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1759390061,
+   "seed": 597904679,
    "version": 1,
-   "versionNonce": 924538201,
+   "versionNonce": 1516975390,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3778,9 +3878,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1855392517,
+   "seed": 891842471,
    "version": 1,
-   "versionNonce": 1181587504,
+   "versionNonce": 2118421926,
    "isDeleted": false,
    "boundElements": [
     {
@@ -3834,9 +3934,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 597904679,
+   "seed": 770455201,
    "version": 1,
-   "versionNonce": 1516975390,
+   "versionNonce": 1466136595,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3870,9 +3970,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 891842471,
+   "seed": 1898789635,
    "version": 1,
-   "versionNonce": 2118421926,
+   "versionNonce": 816991461,
    "isDeleted": false,
    "boundElements": [
     {
@@ -3926,9 +4026,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 770455201,
+   "seed": 2056712111,
    "version": 1,
-   "versionNonce": 1466136595,
+   "versionNonce": 495535104,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -3962,9 +4062,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1898789635,
+   "seed": 324100191,
    "version": 1,
-   "versionNonce": 816991461,
+   "versionNonce": 178208278,
    "isDeleted": false,
    "boundElements": [
     {
@@ -4018,9 +4118,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 2056712111,
+   "seed": 378424697,
    "version": 1,
-   "versionNonce": 495535104,
+   "versionNonce": 324910815,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -4054,9 +4154,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 324100191,
+   "seed": 498123580,
    "version": 1,
-   "versionNonce": 178208278,
+   "versionNonce": 1414153797,
    "isDeleted": false,
    "boundElements": [
     {
@@ -4110,9 +4210,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 378424697,
+   "seed": 501085430,
    "version": 1,
-   "versionNonce": 324910815,
+   "versionNonce": 25905232,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -4146,9 +4246,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 498123580,
+   "seed": 1041449536,
    "version": 1,
-   "versionNonce": 1414153797,
+   "versionNonce": 1784759832,
    "isDeleted": false,
    "boundElements": [
     {
@@ -4210,9 +4310,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 501085430,
+   "seed": 1265133104,
    "version": 1,
-   "versionNonce": 25905232,
+   "versionNonce": 391578344,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -4246,9 +4346,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1041449536,
+   "seed": 564244067,
    "version": 1,
-   "versionNonce": 1784759832,
+   "versionNonce": 605441631,
    "isDeleted": false,
    "boundElements": [
     {
@@ -4310,9 +4410,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1265133104,
+   "seed": 8790957,
    "version": 1,
-   "versionNonce": 391578344,
+   "versionNonce": 312837672,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -4346,9 +4446,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 564244067,
+   "seed": 899680760,
    "version": 1,
-   "versionNonce": 605441631,
+   "versionNonce": 1148025345,
    "isDeleted": false,
    "boundElements": [
     {
@@ -4402,9 +4502,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 8790957,
+   "seed": 792966007,
    "version": 1,
-   "versionNonce": 312837672,
+   "versionNonce": 1309562236,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -4438,9 +4538,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 899680760,
+   "seed": 1216208521,
    "version": 1,
-   "versionNonce": 1148025345,
+   "versionNonce": 684213371,
    "isDeleted": false,
    "boundElements": [
     {
@@ -4502,9 +4602,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 792966007,
+   "seed": 2046762209,
    "version": 1,
-   "versionNonce": 1309562236,
+   "versionNonce": 269490964,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,
@@ -4538,9 +4638,9 @@
    "groupIds": [],
    "frameId": null,
    "roundness": null,
-   "seed": 1216208521,
+   "seed": 1482823831,
    "version": 1,
-   "versionNonce": 684213371,
+   "versionNonce": 1845122138,
    "isDeleted": false,
    "boundElements": [],
    "updated": 1,

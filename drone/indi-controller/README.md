@@ -2,7 +2,8 @@
 
 End-to-end design of the incremental nonlinear dynamic inversion (INDI)
 trajectory controller. A ROS 2 node on the companion computer streams a
-flat-output trajectory; the INDI backend inside ArduPilot Copter turns it into
+flat-output trajectory through the autopilot gateway (MAVLink
+`FLAT_SETPOINT`); the INDI backend inside ArduPilot Copter turns it into
 attitude, angular-acceleration and finally rotor commands at 400 Hz.
 
 [Editable Excalidraw source](end-to-end.excalidraw)
@@ -15,10 +16,10 @@ attitude, angular-acceleration and finally rotor commands at 400 Hz.
 
 | Component | Role |
 | --- | --- |
-| Trajectory server | rclpy node. Samples the reference trajectory (circle or figure-eight, with 3 s smooth start and stop ramps) as flat outputs `p, v, a, j, s, ψ, ψ̇, ψ̈` in NED. Shifts it to the origin latched at engagement. Publishes `ardupilot_msgs/FlatSetpoint` on `/ap/flat_setpoint` at 50 Hz, timed by `/ap/clock`. |
-| Micro XRCE-DDS agent | Bridges ArduPilot's AP_DDS client (UDP 2019) into the ROS 2 graph. |
-| Flight runner | MAVLink client. Takes off in GUIDED to 10 m and waits for a settled hover (roll/pitch rate below 1 rad/s for 2 s). Engages the custom controller by switching RC9 (aux function 109) from low to high, then writes a ready file `{case, origin}` that starts each trajectory. |
-| mavlink-router | Fans MAVLink out to clients on TCP 5790 from SITL (TCP 5760) or the flight-controller serial port. |
+| Trajectory server | rclpy node. Samples the reference trajectory (circle or figure-eight, with 3 s smooth start and stop ramps) as flat outputs `p, v, a, j, s, ψ, ψ̇, ψ̈` in NED. Shifts it to the origin latched at engagement. Publishes the setpoints to the gateway at 50 Hz under the flight runner's lease, timed by the autopilot's clock, and a straight-line contingency route home every 5 s. |
+| Autopilot gateway | The only MAVLink link to the autopilot ([design](../autopilot-gateway/)). Grants one command lease at a time, checks every command against the vehicle state, forwards setpoints as `FLAT_SETPOINT` (at most 100 Hz, only while the custom controller is engaged), keeps the contingency route in the autopilot's mission and sends the failsafe heartbeat while that route is fresh. Streams the DataFlash log over MAVLink and relays ground stations on UDP 14550. |
+| Flight runner | rclpy gateway client. Takes the command lease, takes off in GUIDED to 10 m and waits for a settled hover (roll/pitch rate below 1 rad/s for 2 s). Engages the custom controller (aux function 109), then writes a ready file `{case, origin, lease_id}` that starts each trajectory. |
+| Ground station and raw-MAVLink tools | Attach through the gateway's UDP relay. They are never blocked and hold no lease. |
 
 ### Flight controller (ArduPilot Copter)
 
